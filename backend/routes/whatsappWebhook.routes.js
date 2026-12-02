@@ -224,6 +224,7 @@ async function procesarLote(lote) {
     branch: cuenta.branch,
     referral: lote.find((m) => m.referral)?.referral || null,
     media: fotos.length ? fotos : null,
+    mediaAuth: whatsappProvider.mediaAuthFor(cuenta),
     unsupportedCount: noSoportados,
   });
   try {

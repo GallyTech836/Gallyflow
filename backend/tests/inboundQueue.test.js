@@ -33,6 +33,7 @@ const capabilityMock = {
 let enviados = [];
 let resolveFalla = false;
 const providerMock = {
+  mediaAuthFor: () => null,
   resolveAccount: async (id) => {
     if (resolveFalla) throw new Error('Firestore caído');
     if (id === 'pnA') return { negocioId: 'negA', phoneNumberId: 'pnA', token: 't', provider: 'meta', phone: null };

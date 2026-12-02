@@ -10,8 +10,19 @@
 // permitir leerla desde el front porque guarda tokens.
 
 import { db } from '../../config/firebase.js';
+import { GRAPH_URL } from '../whatsapp/graph.js';
 
-const GRAPH_URL = 'https://graph.facebook.com/v20.0';
+/**
+ * Credenciales para descargar las fotos/PDF que manda el cliente.
+ * YCloud entrega un link (se baja con YCLOUD_API_KEY); Meta solo un id de
+ * media que se pide a Graph con el token del número. Solo vive en memoria:
+ * nunca se guarda en la cola ni en la conversación.
+ */
+export function mediaAuthFor(cuenta) {
+  if (!cuenta) return null;
+  if (cuenta.provider === 'ycloud') return { provider: 'ycloud' };
+  return { provider: 'meta', token: cuenta.token || process.env.WHATSAPP_TOKEN || null };
+}
 
 /**
  * Devuelve { negocioId, phoneNumberId, token, branch, appSecret } para un número.

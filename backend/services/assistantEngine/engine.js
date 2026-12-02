@@ -586,7 +586,9 @@ function textoArchivosRecibidos(fotos, otros, voz) {
 
 // `media`: lista de fotos del lote (o una sola foto, formato anterior).
 // `unsupportedCount`: audios/videos/documentos del lote.
-async function motor({ negocioId, phone, message, messageId, branch = null, referral = null, media = null, unsupportedCount = 0 }, extra = { aviso: '' }) {
+// `mediaAuth`: credenciales para descargar esas fotos (YCloud o token de Meta);
+// solo en memoria, nunca se guarda.
+async function motor({ negocioId, phone, message, messageId, branch = null, referral = null, media = null, unsupportedCount = 0, mediaAuth = null }, extra = { aviso: '' }) {
   const context = contextoDeSucursal(await getBusinessContext(negocioId), branch);
   const voz = vozDe(context);
 
@@ -1071,12 +1073,12 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
         if (!media) {
           return responder(prefijo('Envíame la foto como imagen 📷', preguntaIntake(campo, valores)), conversation);
         }
-        if (!puedeDescargar(media)) {
+        if (!puedeDescargar(media, mediaAuth)) {
           logger.warn(`[assistantEngine] Foto sin link descargable (${negocioId})`);
           return responder(prefijo('No pude recibir la foto por este medio.', preguntaIntake(campo, valores)), conversation);
         }
         try {
-          valores[campo.key] = await guardarFotoDeWhatsApp(media);
+          valores[campo.key] = await guardarFotoDeWhatsApp(media, { auth: mediaAuth });
         } catch (err) {
           logger.warn('[assistantEngine] Foto de la mascota falló:', err.message);
           return responder(prefijo('No pude guardar esa foto. Prueba con otra imagen (JPG o PNG).', preguntaIntake(campo, valores)), conversation);
@@ -1206,7 +1208,7 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
 
   async function recibirComprobante(cita, archivo) {
     try {
-      const guardado = await guardarComprobante(archivo);
+      const guardado = await guardarComprobante(archivo, { auth: mediaAuth });
       await reportPaid(negocioId, cita.id, { receipt: guardado || { url: null, type: /pdf/i.test(archivo?.mimeType || '') ? 'pdf' : 'image' } });
       return responder(voz.anticipo('recibido'), conversation);
     } catch (err) {

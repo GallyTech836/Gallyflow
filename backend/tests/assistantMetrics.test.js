@@ -32,6 +32,7 @@ let respuestaMotor = null;
 let falloEnvio = false;
 let enviados = 0;
 const providerMock = {
+  mediaAuthFor: () => null,
   resolveAccount: async (id) => (id === 'pnA' ? { negocioId: 'negA', phoneNumberId: 'pnA', token: 't', provider: 'meta', phone: null } : null),
   markAsRead: () => {},
   send: async () => { if (falloEnvio) throw new Error('Meta API error'); enviados += 1; return {}; },
