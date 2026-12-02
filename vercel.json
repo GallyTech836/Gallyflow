@@ -5,6 +5,10 @@
         "destination": "/registro.html"
       },
       {
+        "source": "/privacidad",
+        "destination": "/privacidad.html"
+      },
+      {
         "source": "/reservar",
         "has": [
           {
