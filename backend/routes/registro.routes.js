@@ -12,6 +12,7 @@ import { Router } from 'express';
 import { logger } from '../utils/logger.js';
 import { registroRateLimit } from '../middlewares/rateLimit.middleware.js';
 import { saveSolicitud, RegistroError } from '../services/registro/registroService.js';
+import { avisarNuevaSolicitud } from '../services/registro/registroAlert.js';
 
 const router = Router();
 
@@ -27,6 +28,7 @@ router.post('/registro', registroRateLimit, async (req, res) => {
   try {
     const { id } = await saveSolicitud(body.data, { ip: req.ip, userAgent: req.get('user-agent') });
     logger.info(`[registro] Solicitud recibida: ${id}`);
+    avisarNuevaSolicitud(body.data);
     return res.status(201).json({ ok: true, id });
   } catch (err) {
     if (err instanceof RegistroError) {

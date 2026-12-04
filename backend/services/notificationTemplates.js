@@ -84,6 +84,12 @@ export function buildMessage(tipo, data = {}, terms = GENERIC_TERMS) {
       const quien = data.professionalName || `${g('professional', 'Un', 'Una')} ${tl('professional')}`;
       return { titulo, cuerpo: `${quien} registró ${servicio}${fecha}${precio}.` };
     }
+    // Aviso a soporte de Nexus: llegó una solicitud de registro (formulario o conector de Claude).
+    case 'NUEVA_SOLICITUD_REGISTRO':
+      return {
+        titulo: '🆕 Nueva solicitud en Nexus',
+        cuerpo: `${data.negocio || 'Un negocio'} envió su solicitud para acceder a Nexus. Revísala en Super Admin → Solicitudes.`,
+      };
     // Aviso a soporte de Nexus (no a los negocios): cuenta de WhatsApp caída o restringida.
     case 'WHATSAPP_CUENTA_ALERTA': {
       const titulos = {
