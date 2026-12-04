@@ -26,6 +26,7 @@ function MoveToStaffBanner() {
   const [migrated, setMigrated] = useState(null); // null = consultando
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [skipped, setSkipped] = useState(false);
 
   useEffect(() => {
     let vivo = true;
@@ -56,21 +57,53 @@ function MoveToStaffBanner() {
 
   if (migrated === null) return null;
 
+  // Ya pasó a la app nueva: esta queda tapada con una pantalla que lleva a
+  // la nueva y explica cómo borrar esta. Se puede seguir aquí por una vez
+  // (si la nueva fallara, nadie queda sin acceso).
+  if (migrated && !skipped) {
+    const instalada = isStandalone();
+    return (
+      <div className="fixed inset-0 z-[70] bg-nexus-background text-nexus-text flex items-center justify-center p-6 overflow-y-auto">
+        <div className="w-full max-w-sm text-center">
+          <img src="/favicon.svg" alt="" className="w-16 h-16 mx-auto rounded-2xl" />
+          <h1 className="text-xl font-bold mt-5">Ya tienes la app nueva de Nexus Staff</h1>
+          <p className="text-sm text-nexus-text-secondary mt-2">
+            Esta versión ya no recibe avisos. Usa la app nueva; tu cuenta y tus citas son las mismas.
+          </p>
+          <button type="button" onClick={abrirNueva} disabled={busy} className={`${primaryBtn} w-full mt-6 py-3`}>
+            {busy ? 'Abriendo…' : 'Abrir la app nueva'}
+          </button>
+          {error && <p className="text-sm text-nexus-error mt-2">{error}</p>}
+          <div className="mt-6 rounded-2xl border border-nexus-border bg-nexus-surface p-4 text-left">
+            <p className="text-sm font-semibold">{instalada ? 'Borra esta app' : 'Puedes cerrar esta pestaña'}</p>
+            <p className="text-sm text-nexus-text-secondary mt-1">
+              {instalada
+                ? 'En tu pantalla de inicio, mantén presionado este ícono de Nexus Staff y toca "Desinstalar" o "Quitar". La app nueva no se borra.'
+                : 'Para entrar, usa el ícono de la app nueva en tu pantalla de inicio.'}
+            </p>
+          </div>
+          <button type="button" onClick={() => setSkipped(true)} className={`${ghostBtn} mt-4 text-xs`}>
+            Usar esta versión por ahora
+          </button>
+        </div>
+      </div>
+    );
+  }
+  if (migrated) return null;
+
   return (
     <div className={card} role="status">
       <div className="flex-1">
         <p className="text-sm font-semibold text-nexus-text">
-          {migrated ? 'Ya tienes la app nueva de Nexus Staff' : 'Nexus Staff tiene una app nueva'}
+          Nexus Staff tiene una app nueva
         </p>
         <p className="text-sm text-nexus-text-secondary mt-0.5">
-          {migrated
-            ? 'Esta app ya no recibe avisos. Usa la nueva y, si quieres, borra esta de tu pantalla de inicio.'
-            : 'Instálala para recibir los avisos de tus reservas con el número en el ícono. Entras sin escribir tu contraseña.'}
+          Instálala para recibir los avisos de tus reservas con el número en el ícono. Entras sin escribir tu contraseña.
         </p>
         {error && <p className="text-sm text-nexus-error mt-1">{error}</p>}
       </div>
       <button type="button" onClick={abrirNueva} disabled={busy} className={primaryBtn}>
-        {busy ? 'Abriendo…' : migrated ? 'Abrir la app nueva' : 'Pasar a la app nueva'}
+        {busy ? 'Abriendo…' : 'Pasar a la app nueva'}
       </button>
     </div>
   );
