@@ -18,6 +18,7 @@ import anticiposRoutes from '../routes/anticipos.routes.js';
 import serviciosRegistradosRoutes from '../routes/serviciosRegistrados.routes.js';
 import subscriptionNoticeRoutes from '../routes/subscriptionNotice.routes.js';
 import registroRoutes from '../routes/registro.routes.js';
+import mcpRoutes from '../routes/mcp.routes.js';
 
 
 const app = express();
@@ -64,6 +65,8 @@ app.use('/api', anticiposRoutes);
 app.use('/api', serviciosRegistradosRoutes);
 app.use('/api', subscriptionNoticeRoutes);
 app.use('/api', registroRoutes);
+// Conector de Claude (MCP): POST /mcp con cabecera x-api-key.
+app.use(mcpRoutes);
 
 
 app.get('/health', (req, res) => {
