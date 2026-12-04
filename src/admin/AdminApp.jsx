@@ -19,6 +19,9 @@ import { processPendingCita, reevaluatePending } from '../shared/appointments/pe
 import { describeAppointmentChanges } from '../shared/appointments/changeSummary';
 import { getLabel as getStatusLabel } from '../shared/appointments/statusModel';
 import { useFillHeight } from '../shared/layout/useFillHeight';
+import { useUnseenAppointments } from '../shared/unseenAppointments/useUnseenAppointments';
+import UnseenDaysBar from '../shared/unseenAppointments/UnseenDaysBar';
+import { localDateStr } from '../shared/unseenAppointments/unseenModel';
 import { useNegocio } from '../firebase/useNegocio';
 import { useNegocioStatus } from '../shared/negocioStatus/useNegocioStatus';
 import { useNegocioPlan, hasFeature, getFeatureLimit } from '../shared/negocioPlan/useNegocioPlan';
@@ -85,7 +88,7 @@ const GEOLOCATIONS_DB = [
 
 // Fase 4: ítems del menú lateral con un solo estilo (40px de alto, texto de 14px).
 // `collapsed` solo aplica en escritorio; en celular el panel muestra siempre los nombres.
-function SidebarItem({ icon: Icon, label, active = false, collapsed = false, badge = 0, badgeLabel, trailing = null, expanded, onClick }) {
+function SidebarItem({ icon: Icon, label, active = false, collapsed = false, badge = 0, badgeLabel, newBadge = 0, trailing = null, expanded, onClick }) {
   return (
     <button
       type="button"
@@ -102,13 +105,22 @@ function SidebarItem({ icon: Icon, label, active = false, collapsed = false, bad
     >
       <span className="relative inline-flex shrink-0">
         <Icon className={`w-[18px] h-[18px] ${active ? 'text-nexus-text' : 'text-white/60'}`} aria-hidden="true" />
-        {collapsed && badge > 0 && (
-          <span className="absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full bg-nexus-warning ring-2 ring-nexus-navy" aria-label={badgeLabel} />
+        {collapsed && (badge > 0 || newBadge > 0) && (
+          <span className={`absolute -right-1.5 -top-1.5 h-2.5 w-2.5 rounded-full ring-2 ring-nexus-navy ${newBadge > 0 ? 'bg-nexus-primary' : 'bg-nexus-warning'}`} aria-label={newBadge > 0 ? `${newBadge} reservas nuevas` : badgeLabel} />
         )}
       </span>
       {!collapsed && (
         <>
           <span className="flex-1 truncate text-left">{label}</span>
+          {newBadge > 0 && (
+            <span
+              className="min-w-6 h-6 px-1.5 inline-flex items-center justify-center rounded-full text-xs font-bold nx-num bg-nexus-primary text-white"
+              aria-label={`${newBadge} reservas nuevas sin ver`}
+              title="Reservas nuevas sin ver"
+            >
+              {newBadge > 99 ? '99+' : newBadge}
+            </span>
+          )}
           {badge > 0 && (
             <span
               className={`min-w-6 h-6 px-1.5 inline-flex items-center justify-center rounded-full text-xs font-bold nx-num ${active ? 'bg-nexus-primary text-white' : 'bg-white text-nexus-text'}`}
@@ -1147,6 +1159,22 @@ const { heroConfig } = useHeroConfig(negocioId);
   const pendingBadgeCount = periodDocsActive
     ? (dayReservations || []).filter(r => r?.status === 'pending').length
     : pendingBadgeDocsCount;
+
+  // Reservas nuevas sin ver (como los mensajes sin leer): las que no creó el admin.
+  const isUnseenCountable = useMemo(() => (c) => c?.bookedBy !== 'admin', []);
+  const unseenVisibleDates = useMemo(() => (
+    agendaView === 'dia' ? [selectedDate]
+      : agendaView === 'semana' ? getWeekDates(selectedDate).map(d => d.dateStr)
+      : []
+  ), [agendaView, selectedDate]); // eslint-disable-line react-hooks/exhaustive-deps
+  const unseen = useUnseenAppointments({
+    negocioId,
+    userKey: user?.uid,
+    enabled: showAgenda,
+    isCountable: isUnseenCountable,
+    agendaOpen: agendaTab,
+    visibleDates: unseenVisibleDates,
+  });
 
     // Citas del período SIN las canceladas (siguen guardadas): Dashboard,
   // gráfico y comisiones no las cuentan. Las canceladas van aparte.
@@ -2791,6 +2819,7 @@ const { heroConfig } = useHeroConfig(negocioId);
               active={activeTab === 'agenda'}
               badge={pendingBadgeCount}
               badgeLabel={`${pendingBadgeCount} pendientes`}
+              newBadge={unseen.total}
               onClick={() => { setActiveTab('agenda'); setIsMobileSidebarOpen(false); }}
             />
           )}
@@ -2958,11 +2987,16 @@ const { heroConfig } = useHeroConfig(negocioId);
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="md:hidden inline-flex h-10 w-10 items-center justify-center hover:bg-nexus-surface-hover text-nexus-text-secondary hover:text-nexus-text rounded-lg transition-colors shrink-0 border border-nexus-border bg-nexus-surface cursor-pointer"
-              aria-label="Abrir menú"
+              className="relative md:hidden inline-flex h-10 w-10 items-center justify-center hover:bg-nexus-surface-hover text-nexus-text-secondary hover:text-nexus-text rounded-lg transition-colors shrink-0 border border-nexus-border bg-nexus-surface cursor-pointer"
+              aria-label={unseen.total > 0 ? `Abrir menú (${unseen.total} reservas nuevas)` : 'Abrir menú'}
               title="Abrir menú"
             >
               <Menu className="w-5 h-5" />
+              {unseen.total > 0 && (
+                <span aria-hidden="true" className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 inline-flex items-center justify-center rounded-full bg-nexus-primary text-white text-[11px] font-bold nx-num">
+                  {unseen.total > 99 ? '99+' : unseen.total}
+                </span>
+              )}
             </button>
 
             <div className="min-w-0 flex-1">
@@ -3295,6 +3329,13 @@ const { heroConfig } = useHeroConfig(negocioId);
           {activeTab === 'agenda' && planLoading && <LoadingState />}
           {agendaTab && (
             <div className="space-y-3 sm:space-y-4">
+
+              <UnseenDaysBar
+                byDate={unseen.byDate}
+                today={localDateStr()}
+                hiddenDates={unseenVisibleDates}
+                onOpenDate={(d) => { setAgendaView('dia'); setSelectedDate(d); }}
+              />
 
               {anticiposOn && <AwaitingDepositsCard citas={awaitingDeposits} onOpen={handleOpenEditReservation} />}
 
