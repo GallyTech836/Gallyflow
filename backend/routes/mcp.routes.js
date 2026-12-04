@@ -14,6 +14,7 @@ import rateLimit from 'express-rate-limit';
 import { logger } from '../utils/logger.js';
 import { createMcpServer } from '../services/mcp/mcpServer.js';
 import { saveSolicitud, RegistroError } from '../services/registro/registroService.js';
+import { avisarNuevaSolicitud } from '../services/registro/registroAlert.js';
 import { sanitizeRegistro, DAY_NAMES, DURATIONS, LIMITS, DEFAULT_PAYMENT_METHODS } from '../services/registro/registroModel.js';
 import { BUSINESS_TYPES } from '../services/businessProfiles/businessProfileModel.js';
 
@@ -49,7 +50,12 @@ function requireMcpKey(req, res, next) {
 
 const server = createMcpServer({
   sanitizeRegistro,
-  saveSolicitud,
+  // Igual que el formulario: guarda y avisa por push a soporte.
+  saveSolicitud: async (data, meta) => {
+    const result = await saveSolicitud(data, meta);
+    avisarNuevaSolicitud(data);
+    return result;
+  },
   RegistroError,
   logger,
   opciones: {

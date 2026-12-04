@@ -16,6 +16,10 @@ mock.module('firebase-admin/firestore', { namedExports: { FieldValue } });
 mock.module('firebase-admin/auth', { namedExports: { getAuth: () => ({}) } });
 mock.module('express', { namedExports: { Router: () => router } });
 mock.module('express-rate-limit', { defaultExport: () => pasa });
+const avisos = [];
+mock.module('../services/notificationService.js', {
+  namedExports: { sendSupportAlert: async (a) => { avisos.push(a); return { sent: 1, total: 1 }; } },
+});
 
 const KEY = 'k'.repeat(40);
 process.env.NEXUS_MCP_KEY = KEY;
@@ -110,11 +114,15 @@ describe('herramientas', () => {
     assert.equal(doc.negocioId, null);
     assert.equal(doc.origin.userAgent, 'Claude (conector MCP)');
     assert.equal(doc.data.negocio.name, 'Barbería Prueba');
+    await new Promise((r) => setTimeout(r, 20));
+    assert.deepEqual(avisos.at(-1), { tipo: 'NUEVA_SOLICITUD_REGISTRO', data: { negocio: 'Barbería Prueba' } });
   });
-  test('crear con datos inválidos no guarda nada', async () => {
+  test('crear con datos inválidos no guarda nada ni avisa', async () => {
+    const antes = avisos.length;
     const r = await llamar('crear_solicitud_registro', { data: data({ negocio: { name: 'X' } }) });
     assert.equal(r.body.result.isError, true);
     const snap = await db.collection('solicitudesRegistro').get();
     assert.equal(snap.docs.length, 0);
+    assert.equal(avisos.length, antes);
   });
 });
