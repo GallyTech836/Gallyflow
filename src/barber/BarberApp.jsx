@@ -49,6 +49,9 @@ import RegistrosPanel from '../shared/registros/RegistrosPanel';
 import RegistrarServicioBar from '../shared/registros/RegistrarServicioBar';
 import { isRegistro } from '../shared/registros/registroModel';
 import { ClipboardList } from 'lucide-react';
+import { useUnseenAppointments } from '../shared/unseenAppointments/useUnseenAppointments';
+import UnseenDaysBar from '../shared/unseenAppointments/UnseenDaysBar';
+import { localDateStr } from '../shared/unseenAppointments/unseenModel';
 
 // Colores del gráfico "Servicios más Solicitados" (gráfico de torta + su leyenda).
 // Escala de grises (paleta Negro puro): el más pedido va más oscuro.
@@ -963,6 +966,25 @@ const fetchByDate = async (subcollection, date) => {
     return days;
   }, [selectedDate]);
 
+  // --- RESERVAS NUEVAS SIN VER (como los mensajes sin leer) ---
+  // Cuentan las citas de este profesional que no creó él mismo.
+  const myBarberId = activeBarber?.id || barberUser?.id || null;
+  const isUnseenCountable = useMemo(
+    () => (c) => !!myBarberId && matchesBarber(c, myBarberId) && c?.bookedBy !== 'barber',
+    [myBarberId]
+  );
+  const unseenVisibleDates = useMemo(() => (
+    selectedRange === "Día" ? [selectedDate] : selectedRange === "Semana" ? currentWeekDays : []
+  ), [selectedRange, selectedDate, currentWeekDays]);
+  const unseen = useUnseenAppointments({
+    negocioId,
+    userKey: barberUser?.id,
+    enabled: !hideAgenda && !!myBarberId,
+    isCountable: isUnseenCountable,
+    agendaOpen: agendaTab,
+    visibleDates: unseenVisibleDates,
+  });
+
   // --- FILTRADO AVANZADO DE VISTAS (Día, Semana, Mes, Año) ---
   const filteredAppointments = useMemo(() => {
     return appointments.filter(appt => {
@@ -1370,6 +1392,13 @@ const fetchByDate = async (subcollection, date) => {
                     Registrar {tl('service')}
                   </Button>
                 )}
+
+                <UnseenDaysBar
+                  byDate={unseen.byDate}
+                  today={localDateStr()}
+                  hiddenDates={unseenVisibleDates}
+                  onOpenDate={(d) => { setSelectedRange("Día"); setSelectedDate(d); }}
+                />
 
                 {/* Header de la Agenda con el selector unificado */}
                 {renderUnifiedSelector(true)}
@@ -2227,11 +2256,21 @@ const fetchByDate = async (subcollection, date) => {
               aria-current={isActive ? 'page' : undefined}
               className="flex flex-col items-center justify-center gap-1 min-w-16 min-h-12 px-2 transition-colors duration-150 group cursor-pointer"
             >
-              <TabIcon className={`w-5 h-5 transition-all ${
-                isActive 
-                  ? "text-nexus-primary scale-110" 
-                  : "text-nexus-text-muted group-hover:text-nexus-text-secondary"
-              }`} />
+              <span className="relative inline-flex">
+                <TabIcon className={`w-5 h-5 transition-all ${
+                  isActive 
+                    ? "text-nexus-primary scale-110" 
+                    : "text-nexus-text-muted group-hover:text-nexus-text-secondary"
+                }`} />
+                {tab.id === "agenda" && unseen.total > 0 && (
+                  <span
+                    className="absolute -top-2 -right-3 min-w-5 h-5 px-1 inline-flex items-center justify-center rounded-full bg-nexus-primary text-white text-[11px] font-bold nx-num ring-2 ring-nexus-surface"
+                    aria-label={`${unseen.total} reservas nuevas sin ver`}
+                  >
+                    {unseen.total > 99 ? '99+' : unseen.total}
+                  </span>
+                )}
+              </span>
               <span className={`text-xs font-semibold transition-colors ${
                 isActive ? "text-nexus-primary" : "text-nexus-text-muted"
               }`}>
