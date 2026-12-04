@@ -9,7 +9,7 @@ import { PUBLIC_APP_URL } from '../../config/app.js';
  * @param {string} oneSignalId - Subscription ID del dispositivo destino.
  * @param {{ titulo: string, cuerpo: string }} mensaje
  */
-export async function send(oneSignalId, mensaje, url) {
+export async function send(oneSignalId, mensaje, url, extra = {}) {
   const body = {
     app_id: oneSignalConfig.appId,
     include_subscription_ids: [oneSignalId],
@@ -23,6 +23,11 @@ export async function send(oneSignalId, mensaje, url) {
 
   if (url) {
     body.url = url;
+  }
+  // Datos para la app (ej. { nx: 'cita', citaId }): permiten quitar el aviso
+  // de la bandeja cuando la cita ya se vio en la agenda.
+  if (extra.data && typeof extra.data === 'object') {
+    body.data = extra.data;
   }
 
   const response = await fetch(`${oneSignalConfig.apiUrl}?c=push`, {

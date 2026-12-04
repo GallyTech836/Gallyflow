@@ -143,6 +143,22 @@ async function pruneDevices(user, deadIds) {
   }
 }
 
+// Avisos de citas: llevan { nx: 'cita', citaId, date } para que la app los
+// quite de la bandeja al ver la cita (contador de reservas sin ver).
+const CITA_TIPOS = new Set([
+  'RESERVA_POR_CONFIRMAR', 'RESERVA_CREADA_CLIENTE', 'RESERVA_CREADA_ADMIN', 'RESERVA_CREADA_BARBER',
+  'RESERVA_CANCELADA', 'RESERVA_MODIFICADA', 'RESERVA_PENDIENTE', 'RESERVA_PENDIENTE_ASIGNADA',
+  'ANTICIPO_REPORTADO', 'ANTICIPO_CONFIRMADO', 'ANTICIPO_RECHAZADO', 'ANTICIPO_VENCIDO',
+]);
+
+export function citaPushData(tipo, data = {}) {
+  if (!CITA_TIPOS.has(tipo)) return null;
+  const out = { nx: 'cita', tipo };
+  if (data?.citaId) out.citaId = String(data.citaId);
+  if (data?.date) out.date = String(data.date);
+  return out;
+}
+
 export async function sendNotification({ tipo, negocioId, data, actorUid, targetProfessionalId, targetProfessionalIds, onlyTargetProfessional }) {
   const recipients = await getRecipients(negocioId, ['admin', 'barber'], {
     excludeUid: actorUid,
@@ -158,13 +174,15 @@ export async function sendNotification({ tipo, negocioId, data, actorUid, target
 
   const terms = await getBusinessTerms(negocioId);
   const mensaje = buildMessage(tipo, data, terms);
+  const pushData = citaPushData(tipo, data);
+  const pushExtra = pushData ? { data: pushData } : {};
 
   // Un envío por dispositivo; el destinatario cuenta como "enviado" si le
   // llegó al menos a uno de sus dispositivos.
   const results = await Promise.all(
     recipients.map(async (r) => {
       const perDevice = await Promise.allSettled(
-        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, APP_URLS[r.rol]))
+        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, APP_URLS[r.rol], pushExtra))
       );
       const ok = perDevice.filter((d) => d.status === 'fulfilled').length;
       const errors = perDevice

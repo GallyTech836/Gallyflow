@@ -46,3 +46,11 @@ test('el push abre Super Admin en la sección indicada', async () => {
   assert.equal(supportAlertUrl(), 'https://control.ejemplo.app/');
   delete process.env.SUPERADMIN_APP_URL;
 });
+
+test('los avisos de citas llevan el ID para quitarlos de la bandeja', async () => {
+  const { citaPushData } = await import('../services/notificationService.js?real');
+  assert.deepEqual(citaPushData('RESERVA_CREADA_CLIENTE', { citaId: 'abc', date: '2026-12-05', clientName: 'Ana' }),
+    { nx: 'cita', tipo: 'RESERVA_CREADA_CLIENTE', citaId: 'abc', date: '2026-12-05' });
+  assert.deepEqual(citaPushData('RESERVA_PENDIENTE', {}), { nx: 'cita', tipo: 'RESERVA_PENDIENTE' });
+  assert.equal(citaPushData('NUEVA_SOLICITUD_REGISTRO', { citaId: 'x' }), null);
+});

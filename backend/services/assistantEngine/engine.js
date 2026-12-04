@@ -492,7 +492,7 @@ function avisarNuevaCita(negocioId, cita) {
     // Con anticipo: "Reserva por confirmar" (el dueño la confirma al ver el pago).
     tipo: cita.deposit ? 'RESERVA_POR_CONFIRMAR' : 'RESERVA_CREADA_CLIENTE',
     negocioId,
-    data: { clientName: cita.clientName, time: cita.time, date: cita.date, ...(cita.deposit ? { amount: cita.deposit.amount } : {}) },
+    data: { citaId: cita.id, clientName: cita.clientName, time: cita.time, date: cita.date, ...(cita.deposit ? { amount: cita.deposit.amount } : {}) },
     targetProfessionalId: cita.professionalId,
   }).catch((err) => logger.warn('[assistantEngine] Push falló:', err.message));
 
