@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
+import { STAFF_APP_URL } from '../config/app.js';
 import notificationsRoutes from '../routes/notifications.routes.js';
 import superadminRoutes from '../routes/superadmin.routes.js';
 import appointmentsRoutes from '../routes/appointments.routes.js';
@@ -26,6 +27,8 @@ app.set('trust proxy', 1);
 
 const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
   .split(',').map((o) => o.trim()).filter(Boolean);
+// Nexus Staff en su propio dominio: siempre permitido.
+if (!allowedOrigins.includes(STAFF_APP_URL)) allowedOrigins.push(STAFF_APP_URL);
 
 // Un solo middleware de CORS que decide según la ruta: /api/superadmin
 // queda abierto a propósito (el dominio de StackBlitz cambia seguido, y

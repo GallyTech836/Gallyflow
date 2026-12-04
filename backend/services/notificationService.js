@@ -5,7 +5,8 @@
 
 import { db } from '../config/firebase.js';
 import { FieldValue } from 'firebase-admin/firestore';
-import { PUBLIC_APP_URL } from '../config/app.js';
+import { PUBLIC_APP_URL, STAFF_APP_URL } from '../config/app.js';
+import { isStaffDeviceId } from '../config/onesignal.js';
 import { logger } from '../utils/logger.js';
 import { buildMessage } from './notificationTemplates.js';
 import { getDeviceIds } from './deviceRegistrationService.js';
@@ -29,6 +30,13 @@ export const APP_URLS = {
   admin: `${PUBLIC_APP_URL}/admin`,
   barber: `${PUBLIC_APP_URL}/barber`,
 };
+
+// Enlace de la notificación para un dispositivo: los de la app Nexus Staff
+// (dominio propio, "staff:<id>") abren su app; el resto, la ruta de siempre.
+export function deviceUrl(rol, deviceId) {
+  if (isStaffDeviceId(deviceId)) return `${STAFF_APP_URL}/`;
+  return APP_URLS[rol];
+}
 
 export async function getRecipients(negocioId, roles, options = {}) {
   const snap = await db
@@ -182,7 +190,7 @@ export async function sendNotification({ tipo, negocioId, data, actorUid, target
   const results = await Promise.all(
     recipients.map(async (r) => {
       const perDevice = await Promise.allSettled(
-        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, APP_URLS[r.rol], pushExtra))
+        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, deviceUrl(r.rol, id), pushExtra))
       );
       const ok = perDevice.filter((d) => d.status === 'fulfilled').length;
       const errors = perDevice

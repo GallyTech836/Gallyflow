@@ -5,6 +5,7 @@
 
 import { db } from '../config/firebase.js';
 import { logger } from '../utils/logger.js';
+import { isStaffDeviceId } from '../config/onesignal.js';
 
 /**
  * @param {object} params
@@ -57,6 +58,7 @@ export async function registerDevice({ uid, rol, negocioId, oneSignalId, actor }
   const ref = db.collection('usuarios').doc(uid);
 
   if (rol === 'admin') {
+    if (isStaffDeviceId(oneSignalId)) throw httpError(400, 'Dispositivo inválido.');
     if (!actor?.verified || actor.uid !== uid) throw httpError(401, 'No autenticado.');
     const negocio = await db.collection('negocios').doc(negocioId).get();
     if (!negocio.exists || negocio.data().adminUid !== uid) throw httpError(403, 'No autorizado.');
@@ -67,7 +69,20 @@ export async function registerDevice({ uid, rol, negocioId, oneSignalId, actor }
     const snap = await ref.get();
     const u = snap.exists ? snap.data() : null;
     if (!u || u.rol !== 'barber' || u.negocioId !== negocioId) throw httpError(403, 'No autorizado.');
-    await ref.update({ oneSignalId, oneSignalIds: mergeDeviceIds(u, oneSignalId) });
+    const ids = getDeviceIds(u);
+    if (isStaffDeviceId(oneSignalId)) {
+      // Pasó a Nexus Staff (dominio propio): la app vieja deja de recibir
+      // avisos, para que no lleguen dos por cada reserva.
+      const soloStaff = ids.filter(isStaffDeviceId);
+      const oneSignalIds = mergeDeviceIds({ oneSignalIds: soloStaff }, oneSignalId);
+      await ref.update({ oneSignalId, oneSignalIds });
+    } else if (ids.some(isStaffDeviceId)) {
+      // Ya usa Nexus Staff: la app vieja no se vuelve a registrar.
+      logger.info('[deviceRegistrationService] App vieja de barbero ignorada: ya usa Nexus Staff (negocio=' + negocioId + ')');
+      return { registered: false, reason: 'staff' };
+    } else {
+      await ref.update({ oneSignalId, oneSignalIds: mergeDeviceIds(u, oneSignalId) });
+    }
   } else {
     throw httpError(400, 'Rol inválido.');
   }

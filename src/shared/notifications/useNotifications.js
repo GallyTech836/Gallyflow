@@ -9,8 +9,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import OneSignal from 'react-onesignal';
 import { registerDevice, unregisterDevice } from './notificationApi';
+import { oneSignalAppId, deviceIdForBackend } from '../staffApp/staffDomain';
 
-const ONESIGNAL_APP_ID = 'b9672f3e-256b-4fb9-970d-c016944a94e2';
+// Nexus Staff en su propio dominio usa otra app de OneSignal.
+const ONESIGNAL_APP_ID = oneSignalAppId();
 
 // iPhone/iPad: Safari solo muestra el aviso de permiso si se pide dentro de
 // un toque del usuario. Pedirlo solo al iniciar sesión se ignora sin error.
@@ -41,7 +43,7 @@ export function useNotifications({ uid, rol, negocioId }) {
       return;
     }
 
-    const result = await registerDevice({ uid, rol, negocioId, oneSignalId });
+    const result = await registerDevice({ uid, rol, negocioId, oneSignalId: deviceIdForBackend(oneSignalId) });
     if (!result?.ok) {
       console.warn('[useNotifications] El backend no confirmó el registro:', result);
     }
@@ -130,7 +132,7 @@ export async function unregisterThisDevice(uid) {
     const oneSignalId = OneSignal.User?.PushSubscription?.id;
     if (!oneSignalId) return;
     await Promise.race([
-      unregisterDevice({ uid, oneSignalId }),
+      unregisterDevice({ uid, oneSignalId: deviceIdForBackend(oneSignalId) }),
       new Promise((resolve) => setTimeout(resolve, 3000)),
     ]);
   } catch (err) {

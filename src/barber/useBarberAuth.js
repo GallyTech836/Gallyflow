@@ -5,6 +5,27 @@ import { BASE_URL } from '../shared/notifications/notificationApi';
 import { getSessionId, setSessionId } from '../shared/session/sessionStore';
 import { endSession } from '../shared/session/sessionApi';
 import { unregisterThisDevice } from '../shared/notifications/useNotifications';
+import { isStaffHost } from '../shared/staffApp/staffDomain';
+
+// Pase de sesión desde la app vieja (nexusbo.vercel.app/barber): llega como
+// ?t=<código> al dominio de Nexus Staff y se canjea una sola vez.
+function readTransferCode() {
+  if (!isStaffHost()) return null;
+  try {
+    const code = new URLSearchParams(window.location.search).get('t');
+    return code && code.length >= 20 && code.length <= 100 ? code : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearTransferCodeFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('t');
+    window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+  } catch { /* sin history: no importa */ }
+}
 
 // Datos del profesional para mostrar la app (no es la prueba de la sesión:
 // la sesión real la valida el backend con el token de Firebase + sesión).
@@ -50,6 +71,42 @@ export function useBarberAuth() {
   // Si ya hay 2 sesiones abiertas: lista para elegir cuál cerrar.
   const [sessionLimit, setSessionLimit] = useState(null);
   const pendiente = useRef(null); // { username, password } solo mientras elige
+  // Canjeando el pase de la app vieja: se espera en vez de mostrar el login.
+  const [transferring, setTransferring] = useState(() => !!readTransferCode());
+
+  useEffect(() => {
+    const code = readTransferCode();
+    if (!code) return undefined;
+    clearTransferCodeFromUrl();
+    let vivo = true;
+    (async () => {
+      try {
+        const res = await fetch(BASE_URL + '/auth/staff/transfer/redeem', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!vivo) return;
+        if (!res.ok || !data.token) {
+          setError(data.error || 'No se pudo entrar automáticamente. Inicia sesión.');
+          return;
+        }
+        setSessionId(data.sid);
+        const cred = await signInWithCustomToken(auth, data.token);
+        if (!vivo) return;
+        setFbUser(cred.user);
+        setStoredUser(data.user);
+        persistSession(data.user);
+      } catch (err) {
+        console.error('Error al canjear el pase de sesión:', err);
+        if (vivo) setError('No se pudo entrar automáticamente. Inicia sesión.');
+      } finally {
+        if (vivo) setTransferring(false);
+      }
+    })();
+    return () => { vivo = false; };
+  }, []);
 
   useEffect(() => {
     let vivo = true;
@@ -72,15 +129,15 @@ export function useBarberAuth() {
   // Había datos guardados pero Firebase ya no tiene la sesión del profesional:
   // limpiar y pedir que vuelva a entrar.
   useEffect(() => {
-    if (fbUser === null && storedUser && !loading) {
+    if (fbUser === null && storedUser && !loading && !transferring) {
       setStoredUser(null);
       persistSession(null);
       setSessionId(null);
       setError('Tu sesión se cerró. Ingresa de nuevo.');
     }
-  }, [fbUser, storedUser, loading]);
+  }, [fbUser, storedUser, loading, transferring]);
 
-  const restoring = !!storedUser && fbUser === undefined;
+  const restoring = transferring || (!!storedUser && fbUser === undefined);
   const barberUser = storedUser && fbUser ? storedUser : null;
 
   // El backend valida usuario + contraseña (hash), abre la sesión del

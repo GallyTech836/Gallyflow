@@ -3,8 +3,11 @@ import { db } from '../config/firebase.js';
 import { identifyRequester } from '../middlewares/auth.middleware.js';
 import { requireSession } from '../middlewares/session.middleware.js';
 import { createSession, revokeAllSessions } from '../services/session/sessionService.js';
-import { staffLoginIpRateLimit, staffLoginUserRateLimit, staffAdminRateLimit } from '../middlewares/rateLimit.middleware.js';
+import { staffLoginIpRateLimit, staffLoginUserRateLimit, staffAdminRateLimit, sessionRateLimit as sessionRateLimitLite } from '../middlewares/rateLimit.middleware.js';
 import { logger } from '../utils/logger.js';
+import { createTransferCode, redeemTransferCode, migrationEnabledFor } from '../services/staff/staffTransfer.js';
+import { isStaffDeviceId } from '../config/onesignal.js';
+import { getDeviceIds } from '../services/deviceRegistrationService.js';
 import {
   verifyStaffLogin, issueStaffToken, setStaffPassword, isUsernameAvailable, suggestUsername,
 } from '../services/staff/staffCredentials.js';
@@ -39,6 +42,56 @@ router.post('/auth/staff/login', staffLoginIpRateLimit, staffLoginUserRateLimit,
   } catch (err) {
     logger.error('[staff] login:', err.message);
     return res.status(500).json({ error: 'No se pudo iniciar sesión.' });
+  }
+});
+
+// --- Paso a Nexus Staff en su propio dominio ---
+
+function requireBarberSession(req, res, next) {
+  if (!req.actor?.verified || req.actor.rol !== 'barber' || !req.session?.id) {
+    return res.status(401).json({ error: 'No autenticado.' });
+  }
+  return next();
+}
+
+// POST /api/auth/staff/transfer  (app vieja, con sesión de profesional)
+// Código de un solo uso para entrar en el dominio nuevo sin contraseña.
+router.post('/auth/staff/transfer', staffAdminRateLimit, identifyRequester, requireSession, requireBarberSession, async (req, res) => {
+  try {
+    const { code, expiresInMs } = await createTransferCode({
+      uid: req.actor.uid, negocioId: req.actor.negocioId, sid: req.session.id,
+    });
+    return res.status(200).json({ code, expiresInMs });
+  } catch (err) {
+    logger.error('[staff] transfer:', err.message);
+    return res.status(500).json({ error: 'No se pudo preparar el cambio de app.' });
+  }
+});
+
+// POST /api/auth/staff/transfer/redeem  { code }  (dominio nuevo, sin sesión)
+router.post('/auth/staff/transfer/redeem', staffLoginIpRateLimit, async (req, res) => {
+  try {
+    const pase = await redeemTransferCode(texto(req.body?.code));
+    if (!pase) return res.status(401).json({ error: 'El enlace venció o ya se usó. Inicia sesión.' });
+    const token = await issueStaffToken(pase.uid, pase.negocioId, pase.sid);
+    logger.info('[staff] Sesión pasada a Nexus Staff (negocio=' + pase.negocioId + ')');
+    return res.status(200).json({ token, sid: pase.sid, user: pase.user });
+  } catch (err) {
+    logger.error('[staff] transfer/redeem:', err.message);
+    return res.status(500).json({ error: 'No se pudo iniciar sesión.' });
+  }
+});
+
+// GET /api/auth/staff/migration  → { show, migrated }
+router.get('/auth/staff/migration', sessionRateLimitLite, identifyRequester, requireSession, requireBarberSession, async (req, res) => {
+  try {
+    const show = migrationEnabledFor(req.actor.negocioId);
+    const snap = await db.collection('usuarios').doc(req.actor.uid).get();
+    const migrated = snap.exists && getDeviceIds(snap.data()).some(isStaffDeviceId);
+    return res.status(200).json({ show, migrated });
+  } catch (err) {
+    logger.error('[staff] migration:', err.message);
+    return res.status(500).json({ error: 'Error interno.' });
   }
 });
 

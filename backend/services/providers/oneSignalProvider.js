@@ -2,7 +2,7 @@
 //
 // Único archivo que sabe cómo hablar con la REST API de OneSignal.
 
-import { oneSignalConfig } from '../../config/onesignal.js';
+import { resolveDevice } from '../../config/onesignal.js';
 import { PUBLIC_APP_URL } from '../../config/app.js';
 
 /**
@@ -10,9 +10,14 @@ import { PUBLIC_APP_URL } from '../../config/app.js';
  * @param {{ titulo: string, cuerpo: string }} mensaje
  */
 export async function send(oneSignalId, mensaje, url, extra = {}) {
+  // "staff:<id>" = dispositivo de la app Nexus Staff (otra app de OneSignal).
+  const { config: oneSignalConfig, id } = resolveDevice(oneSignalId);
+  if (!oneSignalConfig.restApiKey) {
+    throw new Error('[oneSignalProvider] Falta la REST API key de OneSignal para este dispositivo.');
+  }
   const body = {
     app_id: oneSignalConfig.appId,
-    include_subscription_ids: [oneSignalId],
+    include_subscription_ids: [id],
     headings: { en: mensaje.titulo },
     contents: { en: mensaje.cuerpo },
     // Logo de Nexus: ícono de la notificación y silueta blanca en la barra de Android.

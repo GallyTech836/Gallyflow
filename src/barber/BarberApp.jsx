@@ -51,6 +51,7 @@ import { isRegistro } from '../shared/registros/registroModel';
 import { ClipboardList } from 'lucide-react';
 import { useUnseenAppointments } from '../shared/unseenAppointments/useUnseenAppointments';
 import UnseenDaysBar from '../shared/unseenAppointments/UnseenDaysBar';
+import StaffAppBanner from '../shared/staffApp/StaffAppBanner';
 import { localDateStr } from '../shared/unseenAppointments/unseenModel';
 
 // Colores del gráfico "Servicios más Solicitados" (gráfico de torta + su leyenda).
@@ -1339,7 +1340,8 @@ const fetchByDate = async (subcollection, date) => {
     {confirmDialog}
     <NotificationPrompt {...notifPrompt} />
     <div className={`min-h-screen bg-nexus-background text-nexus-text flex flex-col font-sans select-none ${showRegistrarBar ? 'pb-40 md:pb-24 lg:pb-0' : 'pb-24 md:pb-0'}`}>
-      
+      <StaffAppBanner />
+
       {/* HEADER SUPERIOR */}
       {/* En "Servicios registrados" no: esa pantalla tiene sus propios periodos. */}
       {activeTab !== "perfil" && activeTab !== "registros" && (
