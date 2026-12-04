@@ -70,6 +70,8 @@ import RegistrarServicioModal from '../shared/registros/RegistrarServicioModal';
 import RegistrosPanel from '../shared/registros/RegistrosPanel';
 import RegistrarServicioBar from '../shared/registros/RegistrarServicioBar';
 import { isRegistro } from '../shared/registros/registroModel';
+import DurationField from '../shared/ui/DurationField';
+import { isValidDuration, DURATION_MIN, DURATION_MAX } from '../shared/services/serviceDuration';
 
 const GEOLOCATIONS_DB = [
   { name: "Equipetrol, Santa Cruz de la Sierra", address: "Av. San Martín, Calle 5 Oeste, Santa Cruz de la Sierra, Bolivia", lat: -17.7732, lng: -63.1821 },
@@ -2223,6 +2225,10 @@ const { heroConfig } = useHeroConfig(negocioId);
     }
 
     const durationMin = Number(newService.duration || 30);
+    if (!isValidDuration(durationMin)) {
+      triggerToast(`La duración debe ser de ${DURATION_MIN} a ${DURATION_MAX} minutos.`, 'error');
+      return;
+    }
     if (editingServiceId) {
       await editarServicio(editingServiceId, {
         name: newService.name,
@@ -5401,20 +5407,10 @@ const { heroConfig } = useHeroConfig(negocioId);
 
                 <div>
                   <label className="text-xs text-nexus-text-secondary font-bold block mb-1">Duración *</label>
-                  <select 
-                    required
+                  <DurationField
                     value={newService.duration}
-                    onChange={(e) => setNewService(prev => ({ ...prev, duration: e.target.value }))}
-                    className="w-full bg-nexus-background border border-nexus-border rounded-lg text-nexus-text outline-none focus:border-nexus-primary font-bold font-sans px-3 h-10 text-base sm:text-sm"
-                  >
-                    <option value="15">15 min</option>
-                    <option value="30">30 min</option>
-                    <option value="45">45 min</option>
-                    <option value="60">1 hora</option>
-                    <option value="75">1h 15min</option>
-                    <option value="90">1h 30min</option>
-                    <option value="120">2 horas</option>
-                  </select>
+                    onChange={(v) => setNewService(prev => ({ ...prev, duration: v }))}
+                  />
                 </div>
               </div>
 

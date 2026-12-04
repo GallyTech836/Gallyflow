@@ -18,7 +18,12 @@ import { normalizeCustomPrice } from '../pricing/professionalPricing.js';
 import { DEFAULT_HERO_CONFIG } from '../negocios/createNegocio.js';
 
 export const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
-export const DURATIONS = [15, 30, 45, 60, 75, 90, 120];
+// Duraciones sugeridas (opciones rápidas del formulario). Se acepta cualquier
+// entero entre DURATION_MIN y DURATION_MAX minutos.
+export const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 210, 240];
+export const DURATION_MIN = 5;
+export const DURATION_MAX = 480;
+const duracionValida = (n) => Number.isInteger(n) && n >= DURATION_MIN && n <= DURATION_MAX;
 export const LIMITS = { sucursales: 5, servicios: 150, profesionales: 30, paymentMethods: 12 };
 export const DEFAULT_PAYMENT_METHODS = ['Efectivo', 'Tarjeta', 'Transferencia'];
 
@@ -132,7 +137,7 @@ export function sanitizeRegistro(raw) {
       tempId: tempId(s.tempId), name: texto(s.name, 120), image: imagen(s.image),
       price: Number.isFinite(price) && price >= 0 ? Math.round(price * 100) / 100 : NaN,
       priceVariable: s.priceVariable === true, featured: s.featured === true,
-      duration: DURATIONS.includes(duration) ? duration : NaN,
+      duration: duracionValida(duration) ? duration : NaN,
       availableDays: DAY_NAMES.filter((d) => days.includes(d)),
     };
   });
@@ -141,7 +146,7 @@ export function sanitizeRegistro(raw) {
     const label = s.name || `Servicio ${i + 1}`;
     if (!s.name) errors.push(`Servicio ${i + 1}: falta el nombre.`);
     if (!Number.isFinite(s.price)) errors.push(`${label}: precio inválido.`);
-    if (!Number.isFinite(s.duration)) errors.push(`${label}: duración inválida.`);
+    if (!Number.isFinite(s.duration)) errors.push(`${label}: duración inválida (de ${DURATION_MIN} a ${DURATION_MAX} minutos).`);
     if (!s.availableDays.length) errors.push(`${label}: marca al menos un día.`);
   });
   const svcIds = new Set(servicios.map((s) => s.tempId));

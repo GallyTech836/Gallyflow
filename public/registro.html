@@ -251,8 +251,10 @@ const BIZ_TYPES = [['barberia', 'Barbería'], ['salon', 'Salón de belleza'], ['
 const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 const DAYS_S = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 const DEFAULT_PAYMENT_METHODS = ['Efectivo', 'Tarjeta', 'Transferencia'];
-// Modal de servicio de AdminApp: mismas opciones de duración
-const DURATIONS = [['15', '15 min'], ['30', '30 min'], ['45', '45 min'], ['60', '1 hora'], ['75', '1h 15min'], ['90', '1h 30min'], ['120', '2 horas']];
+// Modal de servicio de AdminApp: mismas opciones rápidas de duración + "Otra duración" (5 a 480 min)
+const DUR_MIN = 5, DUR_MAX = 480;
+const fmtDur = (v) => { const n = Number(v); if (!(n > 0)) return ''; if (n < 60) return n + ' min'; const h = Math.floor(n / 60), m = n % 60; return m ? `${h}h ${m}min` : (h === 1 ? '1 hora' : `${h} horas`); };
+const DURATIONS = [15, 30, 45, 60, 75, 90, 120, 150, 180, 210, 240].map((d) => [String(d), fmtDur(d)]);
 const TEMPLATES = {
   barberia: [['Corte clásico', 40, 30], ['Degradado', 50, 45], ['Corte y barba', 70, 60], ['Arreglo de barba', 30, 15]],
   salon: [['Corte y brushing', 90, 60], ['Coloración completa', 280, 120], ['Manicura semipermanente', 80, 60], ['Peinado', 150, 60]],
@@ -295,7 +297,7 @@ function setPath(o, p, v) { const ks = p.split('.'); const l = ks.pop(); ks.redu
 const typeLabel = (k) => (BIZ_TYPES.find((x) => x[0] === k) || ['', '—'])[1];
 const svcById = (id) => DATA.servicios.find((s) => s.tempId === id);
 const fullName = (p) => `${p.firstName} ${p.lastName}`.trim();
-const durLabel = (d) => (DURATIONS.find((x) => x[0] === String(d)) || [0, d + ' min'])[1];
+const durLabel = (d) => fmtDur(d);
 const priceLabel = (s) => (s.priceVariable ? 'Desde ' : '') + bs(s.price);
 function scheduleText(schedule, closedWord = 'Cerrado') {
   const groups = []; schedule.forEach((d, j) => { const key = d.status === 'Disponible' ? `${d.start}–${d.end}` : closedWord; const g = groups[groups.length - 1];
@@ -345,7 +347,7 @@ const errBox = (key) => UI.showErr && UI.errors[key] ? `<div class="errbox" styl
 /* ---------- componentes ---------- */
 function field(path, label, opts = {}) {
   const draft = opts.root === 'draft';
-  const v = getPath(draft ? UI.modal.draft : DATA, path) ?? '';
+  const v = opts.value ?? getPath(draft ? UI.modal.draft : DATA, path) ?? '';
   const bind = (draft ? '@' : '') + path; const id = 'f_' + bind.replace(/[^a-z0-9]/gi, '_');
   const er = draft ? (UI.modal.errs[path] ? `<span class="err">${esc(UI.modal.errs[path])}</span>` : '') : errOf(path);
   const bd = draft ? (UI.modal.errs[path] ? 'bad' : '') : bad(path);
@@ -529,7 +531,9 @@ function modalBody() {
     ${field('name', 'Nombre del servicio', { root: 'draft', full: true, ph: 'Ej. Corte clásico' })}
     ${imgField('@image', 'Foto del servicio', '', { max: 1200 })}
     ${field('price', d.priceVariable ? 'Precio mínimo' : 'Precio', { root: 'draft', prefix: 'Bs', type: 'number', mode: 'decimal', min: 0, step: 1, ph: '100' })}
-    ${field('duration', 'Duración', { root: 'draft', type: 'select', options: DURATIONS })}
+    ${(() => { const custom = d.durSel === 'custom' || !DURATIONS.some((x) => x[0] === String(d.duration));
+      return field('durSel', 'Duración', { root: 'draft', type: 'select', options: [...DURATIONS.map(([k, l]) => [k, l]), ['custom', 'Otra duración…']], value: custom ? 'custom' : String(d.duration) })
+        + (custom ? field('duration', 'Minutos', { root: 'draft', type: 'number', mode: 'numeric', min: DUR_MIN, step: 1, ph: 'Ej. 210', hint: `De ${DUR_MIN} a ${DUR_MAX} minutos.` }) : ''); })()}
     <div class="full">${checkBtn(d.priceVariable, 'Precio variable', 'dToggle', 'data-k="priceVariable"', `Se muestra como «Desde ${bs(d.price || 0)}».`)}</div>
     <div class="full">${checkBtn(d.featured, 'Destacado', 'dToggle', 'data-k="featured"', 'Aparece primero en el enlace de reservas y en WhatsApp.')}</div>
     <div class="fld full"><div class="row" style="justify-content:space-between"><span class="lbl-t">Días disponibles</span><span class="row" style="gap:4px"><button type="button" class="btn btn-sm btn-ghost" data-a="dDaysAll">Todos</button><button type="button" class="btn btn-sm btn-ghost" data-a="dDaysNone">Ninguno</button></span></div>
@@ -592,9 +596,10 @@ function saveModal() {
     if (!d.name.trim()) e.name = 'Escribe el nombre del servicio.';
     const pr = Number(d.price); if (d.price === '' || isNaN(pr) || pr < 0) e.price = 'Escribe el precio.';
     if (!d.availableDays.length) e.availableDays = 'Marca al menos un día.';
+    const du = Number(d.duration); if (!Number.isInteger(du) || du < DUR_MIN || du > DUR_MAX) e.duration = `La duración debe ser de ${DUR_MIN} a ${DUR_MAX} minutos.`;
     if (M.isNew && DATA.servicios.length >= 150) e.name = 'Puedes registrar hasta 150 servicios desde aquí.';
     if (Object.keys(e).length) { M.errs = e; renderLayer(); return; }
-    d.name = d.name.trim(); d.price = String(pr);
+    d.name = d.name.trim(); d.price = String(pr); d.duration = String(du); delete d.durSel;
     if (M.isNew) DATA.servicios.push(d); else DATA.servicios[M.k] = d;
   }
   if (M.kind === 'pro') {
@@ -755,6 +760,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', async (e) => {
   const el = e.target;
   if (el.dataset.bind && el.dataset.rr) { render(); return; }
+  if (el.dataset.bind === '@durSel' && UI.modal) { UI.modal.draft.durSel = el.value; if (el.value !== 'custom') UI.modal.draft.duration = el.value; renderLayer(); return; }
   if (el.dataset.bind && el.dataset.bind.startsWith('@') && el.tagName === 'SELECT') { UI.modal.draft[el.dataset.bind.slice(1)] = el.value; if (el.dataset.bind === '@duration') return; renderLayer(); return; }
   if (el.dataset.img && el.files && el.files[0]) {
     const p = el.dataset.img; const max = Number(el.dataset.max) || 800; const draft = p.startsWith('@') ? UI.modal?.draft : null;

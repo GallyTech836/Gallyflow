@@ -81,7 +81,7 @@ const DATA_SCHEMA = {
           tempId: { type: 'string' }, name: { type: 'string' },
           price: { type: 'number', description: 'Bs. Con priceVariable es el precio "Desde"' },
           priceVariable: { type: 'boolean' }, featured: { type: 'boolean' },
-          duration: { type: 'number', description: 'Minutos: 15, 30, 45, 60, 75, 90 o 120' },
+          duration: { type: 'number', description: 'Minutos, entero de 5 a 480 (ej. 10, 35, 210, 240)' },
           availableDays: { type: 'array', items: DIA },
         },
         required: ['tempId', 'name', 'price', 'duration', 'availableDays'],

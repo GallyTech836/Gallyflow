@@ -15,7 +15,7 @@ import { logger } from '../utils/logger.js';
 import { createMcpServer } from '../services/mcp/mcpServer.js';
 import { saveSolicitud, RegistroError } from '../services/registro/registroService.js';
 import { avisarNuevaSolicitud } from '../services/registro/registroAlert.js';
-import { sanitizeRegistro, DAY_NAMES, DURATIONS, LIMITS, DEFAULT_PAYMENT_METHODS } from '../services/registro/registroModel.js';
+import { sanitizeRegistro, DAY_NAMES, DURATIONS, DURATION_MIN, DURATION_MAX, LIMITS, DEFAULT_PAYMENT_METHODS } from '../services/registro/registroModel.js';
 import { BUSINESS_TYPES } from '../services/businessProfiles/businessProfileModel.js';
 
 const router = Router();
@@ -61,7 +61,7 @@ const server = createMcpServer({
   opciones: {
     tiposDeNegocio: BUSINESS_TYPES.filter((t) => t.key !== 'restaurante'),
     dias: DAY_NAMES,
-    duracionesMinutos: DURATIONS,
+    duracionesMinutos: { sugeridas: DURATIONS, minimo: DURATION_MIN, maximo: DURATION_MAX },
     metodosPagoPorDefecto: DEFAULT_PAYMENT_METHODS,
     limites: LIMITS,
     notas: [

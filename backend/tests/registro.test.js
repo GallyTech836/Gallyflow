@@ -112,7 +112,7 @@ describe('modelo', () => {
   test('rechaza datos incompletos o inconsistentes', () => {
     const p = payload();
     p.negocio.ownerEmail = 'mal';
-    p.servicios[0].duration = 33;
+    p.servicios[0].duration = 600;
     p.profesionales[0].branch = 'No existe';
     p.profesionales[1].services = [];
     const { errors } = sanitizeRegistro(p);
@@ -120,6 +120,18 @@ describe('modelo', () => {
     assert.ok(errors.some((e) => /duración/.test(e)));
     assert.ok(errors.some((e) => /sucursal no existe/.test(e)));
     assert.ok(errors.some((e) => /al menos un servicio/.test(e)));
+  });
+  test('acepta duraciones libres (10, 35, 210, 240) y rechaza fuera de rango', () => {
+    for (const d of [10, 35, 210, 240]) {
+      const p = payload(); p.servicios[0].duration = d;
+      const { errors, data } = sanitizeRegistro(p);
+      assert.deepEqual(errors, [], `duración ${d}`);
+      assert.equal(data.servicios[0].duration, d);
+    }
+    for (const d of [0, 4, 481, 37.5]) {
+      const p = payload(); p.servicios[0].duration = d;
+      assert.ok(sanitizeRegistro(p).errors.some((e) => /duración/.test(e)), `duración ${d}`);
+    }
   });
   test('usuario como AdminApp pero sin perder letras con tilde', () => {
     assert.equal(baseUsername('Sofía', 'Méndez'), 'sofia.mendez');
