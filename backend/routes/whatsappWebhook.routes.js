@@ -447,10 +447,13 @@ router.post('/whatsapp/ycloud/webhook', async (req, res) => {
 
 // Push a soporte de Nexus con el negocio afectado y el motivo.
 async function avisarSoporte({ severidad, motivo, cuentas, phone }) {
-  const negocios = [...new Set(cuentas.map((c) => c.negocioId).filter(Boolean))].join(', ');
+  const ids = [...new Set(cuentas.map((c) => c.negocioId).filter(Boolean))];
+  const negocios = ids.join(', ');
   await sendSupportAlert({
     tipo: 'WHATSAPP_CUENTA_ALERTA',
     data: { severidad, motivo, negocios: negocios || null, phone: phone || cuentas[0]?.phone || null },
+    // Un solo negocio afectado: se abre su ficha en Super Admin; si no, la lista.
+    open: ids.length === 1 ? { page: 'negocios', negocio: ids[0] } : { page: 'negocios' },
   });
 }
 

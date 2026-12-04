@@ -93,7 +93,21 @@ export async function sendDirectNotification({ oneSignalId, tipo, data }) {
  * Llega por push a los ADMINS del negocio indicado en SUPPORT_ALERT_NEGOCIO_ID
  * (tu propio negocio en Nexus), usando la misma app y el mismo OneSignal.
  */
-export async function sendSupportAlert({ tipo, data }) {
+/**
+ * Destino del aviso: Super Admin (SUPERADMIN_APP_URL) en la sección indicada,
+ * ej. ?page=solicitudes o ?page=negocios&negocio=slug. Sin esa variable, AdminApp.
+ */
+export function supportAlertUrl(open = {}) {
+  const base = String(process.env.SUPERADMIN_APP_URL || '').trim().replace(/\/+$/, '');
+  if (!/^https:\/\//.test(base)) return APP_URLS.admin;
+  const params = new URLSearchParams();
+  if (open.page) params.set('page', open.page);
+  if (open.negocio) params.set('negocio', open.negocio);
+  const qs = params.toString();
+  return `${base}/${qs ? `?${qs}` : ''}`;
+}
+
+export async function sendSupportAlert({ tipo, data, open }) {
   const negocioId = process.env.SUPPORT_ALERT_NEGOCIO_ID;
   if (!negocioId) {
     logger.warn(`[notificationService] ${tipo}: falta SUPPORT_ALERT_NEGOCIO_ID, no se envía el aviso.`);
@@ -101,8 +115,9 @@ export async function sendSupportAlert({ tipo, data }) {
   }
   const admins = await getRecipients(negocioId, ['admin']);
   const mensaje = buildMessage(tipo, data);
+  const url = supportAlertUrl(open);
   const results = await Promise.all(admins.map(async (u) => {
-    const r = await Promise.allSettled(u.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, APP_URLS.admin)));
+    const r = await Promise.allSettled(u.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, url)));
     return r.some((x) => x.status === 'fulfilled');
   }));
   const sent = results.filter(Boolean).length;

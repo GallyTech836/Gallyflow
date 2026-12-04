@@ -115,7 +115,7 @@ describe('herramientas', () => {
     assert.equal(doc.origin.userAgent, 'Claude (conector MCP)');
     assert.equal(doc.data.negocio.name, 'Barbería Prueba');
     await new Promise((r) => setTimeout(r, 20));
-    assert.deepEqual(avisos.at(-1), { tipo: 'NUEVA_SOLICITUD_REGISTRO', data: { negocio: 'Barbería Prueba' } });
+    assert.deepEqual(avisos.at(-1), { tipo: 'NUEVA_SOLICITUD_REGISTRO', data: { negocio: 'Barbería Prueba' }, open: { page: 'solicitudes' } });
   });
   test('crear con datos inválidos no guarda nada ni avisa', async () => {
     const antes = avisos.length;

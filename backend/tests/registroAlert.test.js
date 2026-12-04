@@ -16,7 +16,7 @@ const esperar = () => new Promise((r) => setTimeout(r, 20));
 test('manda el aviso con el nombre del negocio', async () => {
   avisarNuevaSolicitud({ negocio: { name: '  Barbería Los Pinos ' } });
   await esperar();
-  assert.deepEqual(enviados.at(-1), { tipo: 'NUEVA_SOLICITUD_REGISTRO', data: { negocio: 'Barbería Los Pinos' } });
+  assert.deepEqual(enviados.at(-1), { tipo: 'NUEVA_SOLICITUD_REGISTRO', data: { negocio: 'Barbería Los Pinos' }, open: { page: 'solicitudes' } });
 });
 
 test('sin datos no rompe', async () => {
@@ -30,4 +30,19 @@ test('texto de la notificación', () => {
   assert.equal(m.titulo, '🆕 Nueva solicitud en Nexus');
   assert.match(m.cuerpo, /^Barbería Los Pinos envió su solicitud para acceder a Nexus/);
   assert.match(buildMessage('NUEVA_SOLICITUD_REGISTRO', {}).cuerpo, /^Un negocio envió/);
+});
+
+test('el push abre Super Admin en la sección indicada', async () => {
+  // Módulo real (no el mock de arriba): se carga con otro query para evitar el mock.
+  const { createFakeDb, FieldValue } = await import('./helpers/fakeFirestore.js');
+  mock.module('../config/firebase.js', { namedExports: { db: createFakeDb() } });
+  mock.module('firebase-admin/firestore', { namedExports: { FieldValue } });
+  const { supportAlertUrl, APP_URLS } = await import('../services/notificationService.js?real');
+  delete process.env.SUPERADMIN_APP_URL;
+  assert.equal(supportAlertUrl({ page: 'solicitudes' }), APP_URLS.admin);
+  process.env.SUPERADMIN_APP_URL = 'https://control.ejemplo.app/';
+  assert.equal(supportAlertUrl({ page: 'solicitudes' }), 'https://control.ejemplo.app/?page=solicitudes');
+  assert.equal(supportAlertUrl({ page: 'negocios', negocio: 'suprahairstudio' }), 'https://control.ejemplo.app/?page=negocios&negocio=suprahairstudio');
+  assert.equal(supportAlertUrl(), 'https://control.ejemplo.app/');
+  delete process.env.SUPERADMIN_APP_URL;
 });
