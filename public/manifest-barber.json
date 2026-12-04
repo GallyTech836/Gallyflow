@@ -1,8 +1,9 @@
 {
+    "id": "/barber",
     "name": "Nexus Staff",
     "short_name": "Nexus Staff",
     "start_url": "/barber",
-    "scope": "/barber",
+    "scope": "/",
     "display": "standalone",
     "background_color": "#07080D",
     "theme_color": "#07080D",

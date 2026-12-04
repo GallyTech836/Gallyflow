@@ -20,6 +20,17 @@ test('admin y barbero: el enlace de la notificación abre la app instalada', () 
   for (const [rol, manifest] of [['admin', 'manifest-admin.json'], ['barber', 'manifest-barber.json']]) {
     const scope = scopeDe(manifest);
     const path = new URL(APP_URLS[rol]).pathname;
-    assert.ok(path === scope || path.startsWith(`${scope}/`), `${rol}: ${path} fuera del scope ${scope}`);
+    const base = scope.endsWith('/') ? scope : `${scope}/`;
+    assert.ok(path === scope || path.startsWith(base), `${rol}: ${path} fuera del scope ${scope}`);
+  }
+});
+
+// Las notificaciones salen del service worker de OneSignal, que cubre todo el
+// sitio ("/"). Android se las asigna a la app instalada cuyo scope lo incluye;
+// si el scope es más chico (ej. "/barber"), aparecen a nombre de Chrome y el
+// número no sale en el ícono de la app.
+test('admin y barbero cubren todo el sitio para que las notificaciones sean de la app', () => {
+  for (const manifest of ['manifest-admin.json', 'manifest-barber.json']) {
+    assert.equal(scopeDe(manifest), '/', `${manifest}: scope debe ser "/"`);
   }
 });
