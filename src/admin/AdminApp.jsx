@@ -386,6 +386,8 @@ const { heroConfig } = useHeroConfig(negocioId);
   const [barberStep, setBarberStep] = useState(1);
   const [editingBarberId, setEditingBarberId] = useState(null);
   const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
+  // "Aplicar a todos" de la comisión en el paso de servicios del profesional.
+  const [bulkCommission, setBulkCommission] = useState({ type: '%', value: '' });
   const [newBarber, setNewBarber] = useState({
     firstName: '',
     lastName: '',
@@ -4687,6 +4689,53 @@ const { heroConfig } = useHeroConfig(negocioId);
                         Limpiar selección
                       </button>
                     </div>
+
+                    {newBarber.services.length > 1 && (
+                      <div className="mb-3 rounded-xl border border-nexus-border bg-nexus-surface p-3">
+                        <p className="text-xs font-bold text-nexus-text-secondary">Comisión para todos</p>
+                        <div className="mt-1.5 flex items-center gap-2">
+                          <select
+                            aria-label="Tipo de comisión para todos"
+                            value={bulkCommission.type}
+                            onChange={(e) => setBulkCommission(prev => ({ ...prev, type: e.target.value }))}
+                            className="bg-nexus-background border border-nexus-border rounded-lg text-nexus-text px-2 h-10 text-base sm:text-sm"
+                          >
+                            <option value="%">%</option>
+                            <option value="Bs">Bs</option>
+                          </select>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="any"
+                            aria-label="Comisión para todos"
+                            placeholder={bulkCommission.type === '%' ? 'Ej. 40' : 'Ej. 20'}
+                            value={bulkCommission.value}
+                            onChange={(e) => setBulkCommission(prev => ({ ...prev, value: e.target.value }))}
+                            className="min-w-0 flex-1 bg-nexus-background border border-nexus-border rounded-lg text-nexus-text nx-num px-3 h-10 text-base sm:text-sm"
+                          />
+                          <button
+                            type="button"
+                            disabled={bulkCommission.value === '' || Number(bulkCommission.value) < 0}
+                            onClick={() => {
+                              const value = Number(bulkCommission.value);
+                              if (bulkCommission.type === '%' && value > 100) {
+                                triggerToast('El porcentaje no puede pasar de 100.', 'error');
+                                return;
+                              }
+                              setNewBarber(prev => ({
+                                ...prev,
+                                services: prev.services.map(s => ({ ...s, commissionEnabled: true, type: bulkCommission.type, value })),
+                              }));
+                              triggerToast(`Comisión aplicada a ${newBarber.services.length} ${tl('services')}.`);
+                            }}
+                            className="h-10 shrink-0 rounded-lg bg-nexus-primary px-3 text-sm font-bold text-white hover:bg-nexus-primary-hover disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                          >
+                            Aplicar
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     <div className="flex-1 overflow-y-auto space-y-3.5 pr-2.5 scrollbar-thin">
                       {newBarber.services.map(assigned => {
