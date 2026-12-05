@@ -67,6 +67,7 @@ export default function AppointmentCreateModal({
   initialTime = '12:00',
   initialProfessionalId = null,
   fixedProfessional = null,
+  hideClientPhone = false, // profesional sin permiso "Ver teléfono del cliente"
   onSubmit,
   onClose,
 }) {
@@ -108,13 +109,13 @@ export default function AppointmentCreateModal({
   const filteredClients = useMemo(() => {
     const out = [];
     for (const c of clientsByRecent) {
-      if (!clientQuery || c?.name?.toLowerCase().includes(clientQuery) || c?.phone?.includes(clientQuery)) {
+      if (!clientQuery || c?.name?.toLowerCase().includes(clientQuery) || (!hideClientPhone && c?.phone?.includes(clientQuery))) {
         out.push(c);
         if (out.length >= MAX_CLIENT_RESULTS) break;
       }
     }
     return out;
-  }, [clientQuery, clientsByRecent]);
+  }, [clientQuery, clientsByRecent, hideClientPhone]);
   const hasMoreClients = !clientQuery && clients.length > filteredClients.length;
 
   // Servicios visibles ese día de la semana. Si un servicio no tiene
@@ -254,6 +255,11 @@ export default function AppointmentCreateModal({
           {selectedClient && (
             <div>
               <div className="flex items-center gap-2">
+                {hideClientPhone ? (
+                  <div className="flex h-10 min-w-0 flex-1 items-center rounded-lg border border-nexus-border bg-nexus-background px-3 text-sm text-nexus-text">
+                    <span className="truncate font-semibold">{selectedClient.name}</span>
+                  </div>
+                ) : (
                 <button
                   type="button"
                   onClick={() => setShowClientPhone(v => !v)}
@@ -263,6 +269,7 @@ export default function AppointmentCreateModal({
                   <span className="truncate font-semibold">{selectedClient.name}</span>
                   <ChevronDown className={`h-4 w-4 shrink-0 text-nexus-text-secondary transition-transform ${showClientPhone ? 'rotate-180' : ''}`} />
                 </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -278,7 +285,7 @@ export default function AppointmentCreateModal({
                   Cambiar
                 </button>
               </div>
-              {showClientPhone && (
+              {showClientPhone && !hideClientPhone && (
                 <p className="nx-num mt-1.5 rounded-lg border border-nexus-border bg-nexus-background px-3 py-2 text-sm text-nexus-text">
                   {selectedClient.phone && selectedClient.phone !== 'N/A' ? selectedClient.phone : 'Teléfono no registrado'}
                 </p>
@@ -292,7 +299,7 @@ export default function AppointmentCreateModal({
               </span>
               <Input
                 type="text"
-                placeholder="Buscar por nombre o número..."
+                placeholder={hideClientPhone ? 'Buscar por nombre...' : 'Buscar por nombre o número...'}
                 value={clientSearch}
                 onChange={(e) => { setClientSearch(e.target.value); setShowClientList(true); }}
                 onFocus={() => setShowClientList(true)}
@@ -326,7 +333,7 @@ export default function AppointmentCreateModal({
                 >
                   <span className="min-w-0">
                     <span className="block truncate text-sm font-semibold text-nexus-text">{c?.name}</span>
-                    <span className="nx-num block text-xs text-nexus-text-muted">{c?.phone}</span>
+                    {!hideClientPhone && <span className="nx-num block text-xs text-nexus-text-muted">{c?.phone}</span>}
                   </span>
                   <span className="shrink-0 rounded-full bg-nexus-primary-soft px-2 py-0.5 text-xs font-medium text-nexus-primary">
                     {c?.visits ?? 0} visitas

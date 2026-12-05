@@ -30,6 +30,7 @@ export default function AppointmentManageModal({
   clients = [],
   staffPermissions = null,
   showPrices = true,
+  hideClientPhone = false, // profesional sin permiso "Ver teléfono del cliente": solo el nombre
   paymentMethods = ['Efectivo', 'Tarjeta', 'Transferencia'],
   onClose,
   onChangeField,   // (field, value) => void  — actualiza el draft en el padre
@@ -175,7 +176,7 @@ export default function AppointmentManageModal({
   const clientMissing = !String(appointment.clientName || '').trim();
   const pickerClients = (clients || []).filter(c => {
     const q = clientQuery.trim().toLowerCase();
-    return !q || (c?.name || '').toLowerCase().includes(q) || String(c?.phone || '').includes(q);
+    return !q || (c?.name || '').toLowerCase().includes(q) || (!hideClientPhone && String(c?.phone || '').includes(q));
   }).slice(0, 30);
   const pickClient = (c) => {
     onChangeField('clientName', c?.name || '');
@@ -283,6 +284,11 @@ export default function AppointmentManageModal({
           error={clientMissing ? `Selecciona ${terms.g('client', 'un', 'una')} ${terms.tl('client')} para poder guardar ${terms.g('appointment', 'el', 'la')} ${terms.tl('appointment')}.` : null}
         >
           <div className="flex items-center gap-2">
+            {hideClientPhone ? (
+              <div className="flex h-10 min-w-0 flex-1 items-center rounded-lg border border-nexus-border bg-nexus-background px-3 text-sm text-nexus-text">
+                <span className="truncate font-semibold">{appointment.clientName || `Sin ${terms.tl('client')}`}</span>
+              </div>
+            ) : (
             <button
               type="button"
               onClick={() => setShowClientPhone(v => !v)}
@@ -292,13 +298,14 @@ export default function AppointmentManageModal({
               <span className="truncate font-semibold">{appointment.clientName || `Sin ${terms.tl('client')}`}</span>
               <ChevronDown className={`h-4 w-4 shrink-0 text-nexus-text-secondary transition-transform ${showClientPhone ? 'rotate-180' : ''}`} />
             </button>
+            )}
             {canEdit('clientName') && (
               <button type="button" onClick={() => setShowClientPicker(v => !v)} className={actionBtn}>
                 Cambiar
               </button>
             )}
           </div>
-          {showClientPhone && (
+          {showClientPhone && !hideClientPhone && (
             <p className="nx-num rounded-lg border border-nexus-border bg-nexus-background px-3 py-2 text-sm text-nexus-text">
               {phoneLabel || 'Teléfono no registrado'}
             </p>
@@ -307,7 +314,7 @@ export default function AppointmentManageModal({
             <div className="space-y-2 rounded-lg border border-nexus-border bg-nexus-background p-2">
               <Input
                 type="text"
-                placeholder={`Buscar ${terms.tl('client')} por nombre o número...`}
+                placeholder={hideClientPhone ? `Buscar ${terms.tl('client')} por nombre...` : `Buscar ${terms.tl('client')} por nombre o número...`}
                 value={clientQuery}
                 onChange={(e) => setClientQuery(e.target.value)}
               />
@@ -320,7 +327,7 @@ export default function AppointmentManageModal({
                     className="w-full rounded-md px-2 py-2 text-left hover:bg-nexus-surface cursor-pointer"
                   >
                     <span className="block text-sm font-semibold text-nexus-text">{c?.name}</span>
-                    <span className="nx-num block text-xs text-nexus-text-muted">{isRealPhone(c?.phone) ? c.phone : 'Sin teléfono'}</span>
+                    {!hideClientPhone && <span className="nx-num block text-xs text-nexus-text-muted">{isRealPhone(c?.phone) ? c.phone : 'Sin teléfono'}</span>}
                   </button>
                 ))}
                 {pickerClients.length === 0 && (

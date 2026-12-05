@@ -37,6 +37,8 @@ import AppointmentCreateModal from '../shared/appointments/AppointmentCreateModa
 import PersonalBookingLink from '../shared/booking/PersonalBookingLink';
 import { useNegocioPlan } from '../shared/negocioPlan/useNegocioPlan';
 import Avatar from '../shared/avatar/Avatar';
+import { uploadMyAvatar } from '../shared/avatar/staffAvatarApi';
+import { Camera } from 'lucide-react';
 import { buildPersonalBookingUrl } from '../shared/booking/personalLink';
 import { STATUS } from '../shared/appointments/statusModel';
 import { calculateCommission, calculateCommissionForCita } from '../shared/commissions/commissionModel';
@@ -303,6 +305,7 @@ console.log('[BARBER] negocioId:', negocioId, '| barberUser:', barberUser);
   const logout = logoutBarber;
   const [activeTab, setActiveTab] = useState("agenda"); 
   const [activeBarber, setActiveBarber] = useState(null);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
   // Registro de servicios (Nexus Control): modal y recarga de la lista.
   const [registroModalOpen, setRegistroModalOpen] = useState(false);
   const [registrosTick, setRegistrosTick] = useState(0);
@@ -1962,15 +1965,43 @@ const fetchByDate = async (subcollection, date) => {
                 <div className="absolute top-0 left-0 w-full h-24 bg-gradient-to-b from-nexus-primary/10 to-transparent"></div>
 
                 <div className="relative pt-6">
-                  <div className="relative inline-block">
-                  <Avatar
+                  <label
+                    className={`relative inline-block rounded-full ${uploadingAvatar ? 'cursor-wait' : 'cursor-pointer'}`}
+                    aria-label="Cambiar foto de perfil"
+                    title="Cambiar foto"
+                  >
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      disabled={uploadingAvatar}
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setUploadingAvatar(true);
+                        try {
+                          await uploadMyAvatar(file);
+                          triggerToast('Foto actualizada.');
+                        } catch (err) {
+                          triggerToast(err.message || 'No se pudo subir la foto.', 'error');
+                        } finally {
+                          setUploadingAvatar(false);
+                        }
+                      }}
+                    />
+                    <Avatar
                       src={activeBarber.avatar}
                       name={activeBarber.name}
-                      className="w-24 h-24 rounded-full mx-auto object-cover border-4 border-nexus-primary/20 shadow-xl"
+                      className={`w-24 h-24 rounded-full mx-auto object-cover border-4 border-nexus-primary/20 shadow-xl ${uploadingAvatar ? 'opacity-50' : ''}`}
                       textClassName="text-3xl"
                     />
-                    <div className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-nexus-success border-2 border-nexus-surface"></div>
-                  </div>
+                    <span className="absolute bottom-0 right-0 flex h-8 w-8 items-center justify-center rounded-full border-2 border-nexus-surface bg-nexus-primary text-white shadow">
+                      {uploadingAvatar
+                        ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                        : <Camera className="h-4 w-4" aria-hidden="true" />}
+                    </span>
+                  </label>
 
                   <h3 className="text-xl font-bold tracking-tight text-nexus-text mt-4">{activeBarber.name} </h3>
                   <span className="text-xs text-nexus-primary font-bold">{activeBarber.role}</span>
@@ -2020,6 +2051,7 @@ const fetchByDate = async (subcollection, date) => {
           onRegistered={() => setRegistrosTick(n => n + 1)}
           onClose={() => setRegistroModalOpen(false)}
           onToast={triggerToast}
+          hideClientPhone={!staffPerms.viewClientPhone}
         />
       )}
 
@@ -2135,6 +2167,7 @@ const fetchByDate = async (subcollection, date) => {
           initialDate={selectedDate}
           initialTime={tempSelectedTime || "12:00"}
           fixedProfessional={activeBarber}
+          hideClientPhone={!staffPerms.viewClientPhone}
           onClose={() => setIsCreateModalOpen(false)}
           onSubmit={handleBarberCreateReservation}
         />
@@ -2150,6 +2183,7 @@ const fetchByDate = async (subcollection, date) => {
           clients={clientes}
         staffPermissions={managingPerms}
         showPrices={staffPerms.viewFinancials}
+          hideClientPhone={!staffPerms.viewClientPhone}
           paymentMethods={businessSettings.paymentMethods}
           onClose={() => setManagingAppt(null)}
           onChangeField={handleChangeManagingField}

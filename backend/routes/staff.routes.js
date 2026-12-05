@@ -95,6 +95,29 @@ router.get('/auth/staff/migration', sessionRateLimitLite, identifyRequester, req
   }
 });
 
+// POST /api/staff/me/avatar  { url }  (profesional con sesión)
+// El profesional cambia su propia foto. Solo se aceptan URLs de la cuenta
+// de Cloudinary de Nexus (la imagen la sube el navegador con uploadImage).
+const AVATAR_URL_PREFIX = 'https://res.cloudinary.com/yr91yhlf/';
+router.post('/staff/me/avatar', staffAdminRateLimit, identifyRequester, requireSession, requireBarberSession, async (req, res) => {
+  try {
+    const url = texto(req.body?.url).trim();
+    if (!url.startsWith(AVATAR_URL_PREFIX) || url.length > 500) {
+      return res.status(400).json({ error: 'Imagen no válida.' });
+    }
+    const { uid, negocioId } = req.actor;
+    if (!negocioId) return res.status(403).json({ error: 'No autorizado.' });
+    const ref = db.collection('negocios').doc(negocioId).collection('profesionales').doc(uid);
+    const snap = await ref.get();
+    if (!snap.exists) return res.status(404).json({ error: 'Profesional no encontrado.' });
+    await ref.update({ avatar: url });
+    return res.status(200).json({ ok: true });
+  } catch (err) {
+    logger.error('[staff] avatar:', err.message);
+    return res.status(500).json({ error: 'No se pudo guardar la foto.' });
+  }
+});
+
 // --- Rutas del administrador del negocio ---
 async function requireNegocioAdmin(req, res, next) {
   if (!req.actor?.verified || req.actor.rol !== 'admin') return res.status(401).json({ error: 'No autenticado.' });

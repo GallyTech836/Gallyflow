@@ -37,6 +37,7 @@ export default function RegistrarServicioModal({
   onRegistered,
   onClose,
   onToast,
+  hideClientPhone = false, // profesional sin permiso "Ver teléfono del cliente"
 }) {
   const terms = useBusinessTerms();
   const isAdmin = !fixedProfessional;
@@ -84,9 +85,9 @@ export default function RegistrarServicioModal({
   const client = clientId ? clients.find((c) => c.id === clientId) : null;
   const filteredClients = useMemo(() => {
     const q = clientSearch.trim().toLowerCase();
-    const list = q ? clients.filter((c) => c?.name?.toLowerCase().includes(q) || String(c?.phone || '').includes(q)) : clients;
+    const list = q ? clients.filter((c) => c?.name?.toLowerCase().includes(q) || (!hideClientPhone && String(c?.phone || '').includes(q))) : clients;
     return list.slice(0, 30);
-  }, [clients, clientSearch]);
+  }, [clients, clientSearch, hideClientPhone]);
 
   const chooseProfessional = (id) => {
     if (id === professionalId) return;
@@ -245,7 +246,7 @@ export default function RegistrarServicioModal({
               )}
               <div className="relative">
                 <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3"><Search className="h-4 w-4 text-nexus-text-muted" /></span>
-                <Input value={clientSearch} onChange={(e) => setClientSearch(e.target.value)} placeholder="Buscar por nombre o número..." className="pl-9" />
+                <Input value={clientSearch} onChange={(e) => setClientSearch(e.target.value)} placeholder={hideClientPhone ? 'Buscar por nombre...' : 'Buscar por nombre o número...'} className="pl-9" />
               </div>
               <div className="max-h-44 divide-y divide-nexus-border overflow-y-auto rounded-lg border border-nexus-border">
                 {filteredClients.length === 0 ? (
@@ -253,7 +254,7 @@ export default function RegistrarServicioModal({
                 ) : filteredClients.map((c) => (
                   <button key={c.id} type="button" onClick={() => { setClientId(c.id); setShowClient(false); }} className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm cursor-pointer hover:bg-nexus-surface-hover ${c.id === clientId ? 'bg-nexus-primary-soft' : ''}`}>
                     <span className="truncate text-nexus-text">{c.name}</span>
-                    <span className="nx-num text-xs text-nexus-text-muted">{c.phone && c.phone !== 'N/A' ? c.phone : ''}</span>
+                    {!hideClientPhone && <span className="nx-num text-xs text-nexus-text-muted">{c.phone && c.phone !== 'N/A' ? c.phone : ''}</span>}
                   </button>
                 ))}
               </div>

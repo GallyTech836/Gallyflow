@@ -3830,6 +3830,11 @@ const { heroConfig } = useHeroConfig(negocioId);
                           <p className="text-sm text-nexus-text-secondary mt-1">
                             Duración: <span className="nx-num">{s?.duration} min</span>
                           </p>
+                          {s?.description?.trim() && (
+                            <p className="text-sm text-nexus-text-muted mt-1.5 line-clamp-2 break-words" title={s.description}>
+                              {s.description}
+                            </p>
+                          )}
                         </div>
                         <div className="flex items-center -mr-2 -mt-1 shrink-0">
                           <IconButton icon={Edit3} tone="primary" label={`Editar ${tl('service')} ${s?.name}`} onClick={() => handleEditService(s)} />

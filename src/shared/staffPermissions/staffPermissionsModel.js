@@ -18,6 +18,7 @@ export const STAFF_PERMISSION_KEYS = {
     VIEW_COMMISSIONS: 'viewCommissions',
     VIEW_FINANCIALS: 'viewFinancials',
     OVERTIME: 'overtimeAppointments',
+    VIEW_CLIENT_PHONE: 'viewClientPhone',
   };
 
   // "Editar citas" personalizado (Fase 4/5): modo 'all' (todo, como antes),
@@ -41,6 +42,8 @@ export const STAFF_PERMISSION_KEYS = {
     editServices: true,
     editDuration: true,
     overtimeAppointments: false,
+    // Antes todos los profesionales veían el teléfono: por defecto se mantiene.
+    viewClientPhone: true,
   };
   
   // Metadatos para pintar la UI de configuración (Admin), con la
@@ -55,6 +58,7 @@ export const STAFF_PERMISSION_KEYS = {
       { key: 'viewOthersAppointments', label: `Ver ${tl('appointments')} de ${g('professional', 'otros', 'otras')} ${tl('professionals')}`, hint: 'Las ve en modo solo lectura en su agenda.' },
       { key: 'viewCommissions', label: 'Ver comisiones', hint: 'Muestra la pestaña Comisiones.' },
       { key: 'viewFinancials', label: 'Acceder a información financiera', hint: 'Muestra la pestaña Rendimiento (ingresos) y precios.' },
+      { key: 'viewClientPhone', label: `Ver teléfono ${g('client', 'del', 'de la')} ${tl('client')}`, hint: `Si está apagado, solo ve el nombre ${g('client', 'del', 'de la')} ${tl('client')}.` },
       { key: 'overtimeAppointments', label: 'Agendar en sobrehorario', hint: `Puede crear o mover ${tl('appointments')} fuera del horario, confirmando el aviso.` },
     ];
   }
