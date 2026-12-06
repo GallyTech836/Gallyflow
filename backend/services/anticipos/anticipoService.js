@@ -24,6 +24,7 @@ import { normalizeAnticipoConfig, anticipoReady, holdExpired, DEPOSIT_STATUS } f
 import { sendNotification } from '../notificationService.js';
 import { logger } from '../../utils/logger.js';
 import { crearVoz } from '../assistantEngine/personalidad.js';
+import { mismoTelefono } from './avisoLink.js';
 
 // ───────────── Mensaje al cliente por WhatsApp (reservas del asistente) ─────────────
 
@@ -56,11 +57,21 @@ async function cuentaWhatsApp(negocioId, branch) {
 }
 
 /**
- * Si la reserva se hizo por el asistente, le escribe al cliente cómo quedó.
+ * Le escribe al cliente por WhatsApp cómo quedó su reserva:
+ *  - reservas del asistente: al teléfono de la cita;
+ *  - reservas del link: solo si mandó el comprobante (o el aviso) por WhatsApp,
+ *    al número desde el que escribió (deposit.waPhone).
  * Dentro de las 24 h desde su último mensaje, WhatsApp permite el mensaje libre.
  */
+function destinoCliente(cita) {
+  if (cita.deposit?.waPhone) return cita.deposit.waPhone;
+  if (cita.bookedBy === 'assistant' && cita.clientPhone && cita.clientPhone !== 'No especificado') return cita.clientPhone;
+  return null;
+}
+
 async function avisarCliente(tipo, negocioId, cita) {
-  if (cita.bookedBy !== 'assistant' || !cita.clientPhone || cita.clientPhone === 'No especificado') return;
+  const destino = destinoCliente(cita);
+  if (!destino) return;
   if (!CLAVE[tipo]) return;
   try {
     const neg = (await negRef(negocioId).get()).data() || {};
@@ -69,11 +80,11 @@ async function avisarCliente(tipo, negocioId, cita) {
     if (!permiso.allowed) return;
     const envio = await cuentaWhatsApp(negocioId, cita.branch);
     if (!envio) return;
-    await whatsappProvider.send(cita.clientPhone, texto, envio);
+    await whatsappProvider.send(destino, texto, envio);
     // Cuenta como mensaje enviado (consumo del plan), igual que las respuestas del bot.
     await Promise.all([
       capabilities.incrementUsage?.(negocioId, 'whatsappMensajes', 1),
-      capabilities.incrementClientUsage?.(negocioId, cita.clientPhone),
+      capabilities.incrementClientUsage?.(negocioId, destino),
     ]).catch(() => {});
   } catch (err) {
     logger.warn('[anticipos] mensaje al cliente falló:', err.message);
@@ -174,7 +185,11 @@ export function startAnticipoSweeper(everyMs = 60 * 1000) {
  * Público, pero solo sirve una vez, para una reserva que todavía espera el
  * anticipo y sin vencer. Alarga el vencimiento verifyMinutes y avisa al dueño.
  */
-export async function reportPaid(negocioId, citaId, { receipt = null } = {}) {
+//
+// `waPhone`: número de WhatsApp desde el que el cliente avisó o mandó el
+// comprobante. Se guarda para escribirle ahí cuando el dueño confirme (las
+// reservas del link guardan el teléfono como lo escribió el cliente).
+export async function reportPaid(negocioId, citaId, { receipt = null, waPhone = null } = {}) {
   const cfg = await getAnticipoConfig(negocioId);
   const extra = (cfg?.verifyMinutes || 120) * 60000;
   const now = Date.now();
@@ -186,10 +201,14 @@ export async function reportPaid(negocioId, citaId, { receipt = null } = {}) {
     // Comprobante (foto o PDF por WhatsApp): se guarda aunque ya hubiera avisado antes.
     // Sin url (número con Meta directo): queda la hora en que llegó, para que el dueño lo busque en el chat.
     const conComprobante = receipt ? { ...(receipt.url ? { receiptUrl: receipt.url } : {}), receiptType: receipt.type || 'image', receiptAt: at } : {};
-    if (d.reportedAt && !receipt) return { expiresAt: d.expiresAt, reportedAt: d.reportedAt };
+    const conWhatsApp = waPhone && d.waPhone !== String(waPhone) ? { waPhone: String(waPhone) } : {};
+    if (d.reportedAt && !receipt) {
+      if (conWhatsApp.waPhone) tx.update(ref, { deposit: { ...d, ...conWhatsApp }, updatedAt: at });
+      return { expiresAt: d.expiresAt, reportedAt: d.reportedAt };
+    }
     const deposit = d.reportedAt
-      ? { ...d, ...conComprobante }
-      : { ...d, ...conComprobante, reportedAt: at, expiresAt: new Date(now + extra).toISOString() };
+      ? { ...d, ...conComprobante, ...conWhatsApp }
+      : { ...d, ...conComprobante, ...conWhatsApp, reportedAt: at, expiresAt: new Date(now + extra).toISOString() };
     tx.update(ref, { deposit, updatedAt: at });
     if (!d.reportedAt) tx.set(holdRef(negocioId, ref.id), { negocioId, citaId: ref.id, expiresAt: deposit.expiresAt });
     return { expiresAt: deposit.expiresAt, reportedAt: deposit.reportedAt, _cita: { ...c, deposit }, _primero: !d.reportedAt };
@@ -275,7 +294,7 @@ export async function resolveDeposit(negocioId, citaId, { decision, actor }) {
 export async function cancelByClient(negocioId, citaId, phone) {
   const at = new Date().toISOString();
   const r = await withCita(negocioId, citaId, (tx, ref, c) => {
-    if (String(c.clientPhone || '') !== String(phone || '')) throw new AnticipoError(404, 'Esa reserva no existe.', 'NOT_FOUND');
+    if (!mismoTelefono(c.clientPhone, phone)) throw new AnticipoError(404, 'Esa reserva no existe.', 'NOT_FOUND');
     const d = c.deposit;
     if (!d || d.status !== DEPOSIT_STATUS.AWAITING || c.status !== 'pending') throw new AnticipoError(409, 'Esa reserva ya no espera el anticipo.', 'NOT_AWAITING');
     const deposit = { ...d, status: DEPOSIT_STATUS.EXPIRED, resolvedAt: at };
@@ -297,7 +316,21 @@ export async function cancelByClient(negocioId, citaId, phone) {
 export async function findAwaitingByPhone(negocioId, phone) {
   const snap = await negRef(negocioId).collection('citas').where('deposit.status', '==', DEPOSIT_STATUS.AWAITING).get();
   const mias = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
-    .filter((c) => c.status === 'pending' && String(c.clientPhone || '') === String(phone || '') && !holdExpired(c))
+    .filter((c) => c.status === 'pending' && mismoTelefono(c.clientPhone, phone) && !holdExpired(c))
+    .sort((a, b) => String(b.deposit?.createdAt || '').localeCompare(String(a.deposit?.createdAt || '')));
+  return mias[0] || null;
+}
+
+/**
+ * Última reserva con anticipo de este teléfono, de hoy en adelante, en
+ * cualquier estado (para contestar el aviso del link cuando ya no espera el
+ * anticipo: ya confirmada, rechazada o vencida). null si no hay.
+ */
+export async function findLatestDepositByPhone(negocioId, phone) {
+  const desde = new Date(Date.now() - 24 * 3600 * 1000).toISOString().slice(0, 10);
+  const snap = await negRef(negocioId).collection('citas').where('date', '>=', desde).get();
+  const mias = snap.docs.map((d) => ({ id: d.id, ...d.data() }))
+    .filter((c) => c.deposit && mismoTelefono(c.clientPhone, phone))
     .sort((a, b) => String(b.deposit?.createdAt || '').localeCompare(String(a.deposit?.createdAt || '')));
   return mias[0] || null;
 }

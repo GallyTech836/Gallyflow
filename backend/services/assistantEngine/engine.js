@@ -19,7 +19,8 @@ import { upsertClientFromPhone, findClientByPhone, variantesTelefono, nombreVali
 import { reevaluatePending, processPendingCita } from '../appointments/pendingService.js';
 import { findUpcomingCitas, rescheduleAppointment, faltaSuficiente } from '../appointments/manageAppointment.js';
 import { sendNotification } from '../notificationService.js';
-import { reportPaid, cancelByClient, findAwaitingByPhone, AnticipoError } from '../anticipos/anticipoService.js';
+import { reportPaid, cancelByClient, findAwaitingByPhone, findLatestDepositByPhone, AnticipoError } from '../anticipos/anticipoService.js';
+import { esAvisoDeAnticipo, mismoTelefono } from '../anticipos/avisoLink.js';
 import { logger } from '../../utils/logger.js';
 import { db } from '../../config/firebase.js';
 import { canUse } from '../capabilities/capabilityModel.js';
@@ -664,6 +665,14 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     if (esperando) return recibirComprobante(esperando, archivosRecibidos.find(esComprobante));
   }
 
+  // Aviso del link público ("Pagué el anticipo… Te envío el comprobante") sin
+  // comprobante: la cola ya esperó la foto un rato y no llegó, así que se pide.
+  // (Si llegó, vino en el mismo lote y la atendió el bloque de arriba.)
+  if (esAvisoDeAnticipo(texto) && conversation.currentFlow !== 'collecting_intake') {
+    const respuesta = await responderAvisoDeAnticipo();
+    if (respuesta) return respuesta;
+  }
+
   if (expirada) {
     conversation = await resetConversation(negocioId, phone);
     return responder(prefijo(`Tu conversación anterior quedó sin terminar, empecemos de nuevo.\n\n`, await bienvenida()), conversation);
@@ -1209,7 +1218,7 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
   async function recibirComprobante(cita, archivo) {
     try {
       const guardado = await guardarComprobante(archivo, { auth: mediaAuth });
-      await reportPaid(negocioId, cita.id, { receipt: guardado || { url: null, type: /pdf/i.test(archivo?.mimeType || '') ? 'pdf' : 'image' } });
+      await reportPaid(negocioId, cita.id, { receipt: guardado || { url: null, type: /pdf/i.test(archivo?.mimeType || '') ? 'pdf' : 'image' }, waPhone: phone });
       return responder(voz.anticipo('recibido'), conversation);
     } catch (err) {
       if (err instanceof AnticipoError && err.code === 'EXPIRED') {
@@ -1220,6 +1229,32 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     }
   }
 
+  // Aviso del link sin comprobante: si la reserva espera el anticipo, se guarda
+  // desde qué WhatsApp escribió (para avisarle al confirmar) y se le pide la
+  // foto. Si ya no lo espera, se le dice cómo quedó. null = no es de una reserva.
+  async function responderAvisoDeAnticipo() {
+    const { tl, g } = context.terms;
+    const esperando = await findAwaitingByPhone(negocioId, phone).catch(() => null);
+    if (esperando) {
+      try {
+        await reportPaid(negocioId, esperando.id, { waPhone: phone });
+      } catch (err) {
+        logger.warn('[assistantEngine] aviso del link:', err.message);
+      }
+      return responder(voz.anticipo('avisado'), conversation);
+    }
+    const ultima = await findLatestDepositByPhone(negocioId, phone).catch(() => null);
+    if (!ultima) return null;
+    const estado = ultima.deposit?.status;
+    if (estado === 'paid') {
+      return responder(`Tu anticipo ya está confirmado: tu ${tl('appointment')} está ${g('appointment', 'confirmado', 'confirmada')} ✅`, conversation);
+    }
+    if (estado === 'expired' || estado === 'rejected') {
+      return responder('Esa reserva ya no está activa. Si ya pagaste, escribe «hablar con alguien» y el equipo te ayuda.', conversation);
+    }
+    return null;
+  }
+
   async function accionAnticipo(tipo, citaId) {
     const { tl, g } = context.terms;
     try {
@@ -1228,8 +1263,8 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
         return responder(`Listo, cancelé tu reserva. Escribe «agendar» si quieres elegir otro horario.`, conversation);
       }
       const snap = await db.collection('negocios').doc(negocioId).collection('citas').doc(citaId).get();
-      if (!snap.exists || String(snap.data().clientPhone || '') !== String(phone)) return responder('No encontré esa reserva. Escribe «menu» para ver tus opciones.', conversation);
-      await reportPaid(negocioId, citaId);
+      if (!snap.exists || !mismoTelefono(snap.data().clientPhone, phone)) return responder('No encontré esa reserva. Escribe «menu» para ver tus opciones.', conversation);
+      await reportPaid(negocioId, citaId, { waPhone: phone });
       return responder(voz.anticipo('avisado'), conversation);
     } catch (err) {
       if (err instanceof AnticipoError) {

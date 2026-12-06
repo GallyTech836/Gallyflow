@@ -162,3 +162,66 @@ describe('Asistente: anticipo sin paso de confirmar', () => {
     assert.match(whatsapp[0].text, /^Hemos recibido su anticipo de Bs 50\. Su reserva del .+ quedó confirmada\. Le esperamos\.$/);
   });
 });
+
+// Reserva hecha en el link público: el cliente escribió su teléfono a mano
+// ("+591 7300 0001"), y desde la página toca "Ya pagué: enviar comprobante",
+// que abre WhatsApp con un texto ya armado.
+describe('Asistente: anticipo de una reserva del link', () => {
+  beforeEach(seed);
+
+  const hoy = () => new Date(Date.now() + 2 * 3600 * 1000).toISOString().slice(0, 10);
+  function citaDelLink(extra = {}) {
+    const local = phone.slice(-8);
+    db._set(`${N}/citas/link1`, {
+      date: hoy(), time: '16:30', status: 'pending', bookedBy: 'client',
+      clientName: 'Julio Eguez', clientPhone: `+591 ${local.slice(0, 4)} ${local.slice(4)}`,
+      professionalId: 'ana', services: [{ serviceId: 's1' }],
+      deposit: {
+        amount: 50, method: 'QR', status: 'awaiting', createdAt: new Date().toISOString(),
+        reportedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + 3600 * 1000).toISOString(),
+      },
+      ...extra,
+    });
+  }
+  const AVISO = 'Hola, soy Julio Eguez. Pagué el anticipo de Bs 50 de mi cita del Sábado, 5 de diciembre a las 16:30. Te envío el comprobante.';
+
+  test('aviso + foto en el mismo lote: una sola respuesta "Recibí tu comprobante"', async () => {
+    citaDelLink();
+    const r = await assistantEngine({ negocioId: 'neg', phone, message: AVISO, media: [{ id: 'm1', mimeType: 'image/jpeg' }] });
+    assert.match(body(r), /Recibí tu comprobante/);
+    const cita = db._get(`${N}/citas/link1`);
+    assert.ok(cita.deposit.receiptAt);
+    assert.equal(cita.deposit.waPhone, phone);
+    assert.equal(sent.at(-1).tipo, 'ANTICIPO_REPORTADO');
+  });
+
+  test('aviso sin foto: pide el comprobante y la foto siguiente se registra', async () => {
+    citaDelLink();
+    const r = await say(AVISO);
+    assert.match(body(r), /foto o el PDF del comprobante/);
+    assert.doesNotMatch(body(r), /no puedo cambiarla/);
+    const foto = await comprobante();
+    assert.match(body(foto), /Recibí tu comprobante/);
+  });
+
+  test('al confirmar, el cliente del link recibe el aviso en su WhatsApp', async () => {
+    citaDelLink();
+    await comprobante();
+    await S.confirmDeposit('neg', 'link1', { actor: { uid: 'admin' } });
+    assert.equal(whatsapp.length, 1);
+    assert.equal(whatsapp[0].to, phone);
+    assert.match(whatsapp[0].text, /Recibimos tu anticipo de Bs 50/);
+  });
+
+  test('reserva del link sin WhatsApp: al confirmar no se le escribe', async () => {
+    citaDelLink();
+    await S.confirmDeposit('neg', 'link1', { actor: { uid: 'admin' } });
+    assert.equal(whatsapp.length, 0);
+  });
+
+  test('aviso cuando el anticipo ya estaba confirmado', async () => {
+    citaDelLink({ status: 'confirmed', deposit: { amount: 50, status: 'paid', createdAt: new Date().toISOString() } });
+    const r = await say(AVISO);
+    assert.match(body(r), /ya está confirmado/);
+  });
+});

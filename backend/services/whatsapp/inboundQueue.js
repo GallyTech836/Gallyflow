@@ -13,6 +13,9 @@
 //     Los textos seguidos ("Hola" + "quiero un corte") también se juntan
 //     durante la ventana de texto (textWindowMs) y se responden una sola vez.
 //     Un toque de botón/lista se procesa al instante (descarta esos textos).
+//     El aviso de anticipo del link público ("Pagué el anticipo… Te envío el
+//     comprobante") espera la foto/PDF hasta receiptWaitMs: si llega, van
+//     juntos y el bot responde una sola vez ("Recibí tu comprobante").
 //  4. Un barrido periódico retoma lo que quedó pendiente (reinicio de
 //     Railway, timer perdido, otra instancia caída).
 //
@@ -23,6 +26,7 @@
 import crypto from 'crypto';
 import { db } from '../../config/firebase.js';
 import { logger } from '../../utils/logger.js';
+import { esAvisoDeAnticipo, receiptWaitMs } from '../anticipos/avisoLink.js';
 
 export const MEDIA_WINDOW_MS = Number(process.env.ASSISTANT_MEDIA_WINDOW_MS) || 3500;
 /**
@@ -107,7 +111,7 @@ export async function enqueue({ negocioId, phone, mensaje, now = Date.now() }) {
  *   { tipo: 'vacio' } | { tipo: 'esperar', ms } | { tipo: 'lote', mensajes }
  * Un lote solo junta mensajes del mismo número del negocio.
  */
-export function armarLote(pendientes, now = Date.now(), ventanaMs = MEDIA_WINDOW_MS, ventanaTextoMs = textWindowMs()) {
+export function armarLote(pendientes, now = Date.now(), ventanaMs = MEDIA_WINDOW_MS, ventanaTextoMs = textWindowMs(), esperaComprobanteMs = receiptWaitMs()) {
   if (!pendientes.length) return { tipo: 'vacio' };
   const primero = pendientes[0];
   const mismoNumero = (m) => m.phoneNumberId === primero.phoneNumberId;
@@ -122,6 +126,8 @@ export function armarLote(pendientes, now = Date.now(), ventanaMs = MEDIA_WINDOW
       if (m.kind === 'interactive') { lote.push(m); return { tipo: 'lote', mensajes: lote }; }
       break; // fotos/archivos: van en el lote siguiente
     }
+    const aviso = esperaComprobanteMs > 0 ? lote.find((m) => esAvisoDeAnticipo(m.text)) : null;
+    if (aviso) return loteConComprobante(pendientes, lote, aviso, now, ventanaMs, esperaComprobanteMs);
     if (lote.length < pendientes.length) return { tipo: 'lote', mensajes: lote };
     const ultimo = Math.max(...lote.map((m) => Number(m.receivedAt) || 0));
     const falta = ultimo + ventanaTextoMs - now;
@@ -145,6 +151,28 @@ export function armarLote(pendientes, now = Date.now(), ventanaMs = MEDIA_WINDOW
   const hayOtros = lote.length < pendientes.length;
   if (falta > 0 && !hayOtros) return { tipo: 'esperar', ms: falta };
   return { tipo: 'lote', mensajes: lote };
+}
+
+// Aviso de anticipo del link: la foto/PDF que llegue después va en el mismo
+// lote. Sin comprobante, se espera hasta esperaMs desde el aviso; pasado ese
+// tiempo el texto se procesa solo (el bot pide el comprobante).
+function loteConComprobante(pendientes, textos, aviso, now, ventanaMs, esperaMs) {
+  const primero = pendientes[0];
+  const archivos = [];
+  for (const m of pendientes.slice(textos.length)) {
+    if (m.phoneNumberId !== primero.phoneNumberId || !AGRUPABLES.has(m.kind)) break;
+    archivos.push(m);
+  }
+  const lote = [...textos, ...archivos];
+  // Llegó otra cosa después (texto, botón): no se espera más.
+  if (lote.length < pendientes.length) return { tipo: 'lote', mensajes: lote };
+  if (archivos.length) {
+    // Varias fotos seguidas: se espera la ventana normal desde la última.
+    const falta = Math.max(...archivos.map((m) => Number(m.receivedAt) || 0)) + ventanaMs - now;
+    return falta > 0 ? { tipo: 'esperar', ms: falta } : { tipo: 'lote', mensajes: lote };
+  }
+  const falta = (Number(aviso.receivedAt) || 0) + esperaMs - now;
+  return falta > 0 ? { tipo: 'esperar', ms: falta } : { tipo: 'lote', mensajes: lote };
 }
 
 async function tomarTurno(cRef, owner, now = Date.now()) {
