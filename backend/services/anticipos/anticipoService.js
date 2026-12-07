@@ -25,6 +25,7 @@ import { sendNotification } from '../notificationService.js';
 import { logger } from '../../utils/logger.js';
 import { crearVoz } from '../assistantEngine/personalidad.js';
 import { mismoTelefono } from './avisoLink.js';
+import { cleanupEntry } from '../media/receiptCleanup.js';
 
 // ───────────── Mensaje al cliente por WhatsApp (reservas del asistente) ─────────────
 
@@ -211,6 +212,9 @@ export async function reportPaid(negocioId, citaId, { receipt = null, waPhone = 
       : { ...d, ...conComprobante, ...conWhatsApp, reportedAt: at, expiresAt: new Date(now + extra).toISOString() };
     tx.update(ref, { deposit, updatedAt: at });
     if (!d.reportedAt) tx.set(holdRef(negocioId, ref.id), { negocioId, citaId: ref.id, expiresAt: deposit.expiresAt });
+    // El comprobante se borra de Cloudinary 30 días después de la cita.
+    const limpieza = cleanupEntry({ negocioId, citaId: ref.id, citaDate: c.date, receipt, nowMs: now });
+    if (limpieza) tx.set(limpieza.ref, limpieza.data);
     return { expiresAt: deposit.expiresAt, reportedAt: deposit.reportedAt, _cita: { ...c, deposit }, _primero: !d.reportedAt };
   });
   const { _cita, _primero, ...out } = r;

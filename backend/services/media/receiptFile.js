@@ -13,7 +13,7 @@ const TIPOS = /^(image\/(jpeg|png|webp)|application\/pdf)$/;
 
 export const esComprobante = (media) => /^(image\/|application\/pdf)/i.test(String(media?.mimeType || 'image/'));
 
-/** -> { url, type } o null si no se pudo guardar (nunca lanza). */
+/** -> { url, type, publicId, resourceType } o null si no se pudo guardar (nunca lanza). */
 export async function guardarComprobante(media, { fetchImpl = fetch, auth = null } = {}) {
   if (!puedeDescargarMedia(media, auth)) return null;
   try {
@@ -26,7 +26,13 @@ export async function guardarComprobante(media, { fetchImpl = fetch, auth = null
     const up = await fetchImpl(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/auto/upload`, { method: 'POST', body: form });
     const data = await up.json().catch(() => ({}));
     if (!up.ok || !data.secure_url) throw new Error(`cloudinary ${up.status}`);
-    return { url: data.secure_url, type: tipo === 'application/pdf' ? 'pdf' : 'image' };
+    return {
+      url: data.secure_url,
+      type: tipo === 'application/pdf' ? 'pdf' : 'image',
+      // Para borrarlo a los 30 días (receiptCleanup.js).
+      publicId: data.public_id || null,
+      resourceType: data.resource_type || null,
+    };
   } catch (err) {
     logger.warn('[receiptFile] no se pudo guardar el comprobante:', err.message);
     return null;
