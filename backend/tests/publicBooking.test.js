@@ -130,10 +130,22 @@ describe('reserva pública', () => {
     assert.equal(db._get(`${N}/citas/${r.id}`).price, 60);
   });
 
-  test('menos de 30 minutos de anticipación: se rechaza', async () => {
+  test('anticipación configurada (30 min): se rechaza si falta menos', async () => {
+    db._set(N, { adminUid: 'uidA', businessSettings: { minAdvanceMinutes: 30 } });
     const casi = new Date('2030-01-15T12:45:00Z'); // 08:45 en La Paz
     await assert.rejects(createPublicBooking(base({ time: '09:00' }), { ahora: casi }), (e) => e.code === 'TOO_SOON');
     assert.ok(minutosHasta('2030-01-15', '09:00', new Date('2030-01-15T12:00:00Z')) === 60);
+  });
+
+  test('anticipación 0 (sin límite): se acepta aunque falten pocos minutos', async () => {
+    const casi = new Date('2030-01-15T12:45:00Z'); // 08:45 en La Paz
+    const r = await createPublicBooking(base({ time: '09:00' }), { ahora: casi });
+    assert.ok(r.id);
+  });
+
+  test('hora que ya pasó: se rechaza aunque no haya anticipación', async () => {
+    const tarde = new Date('2030-01-15T13:10:00Z'); // 09:10 en La Paz
+    await assert.rejects(createPublicBooking(base({ time: '09:00' }), { ahora: tarde }), (e) => e.code === 'TOO_SOON');
   });
 
   test('validaciones', () => {

@@ -19,7 +19,18 @@ import { getAnticipoConfig, expireHolds } from '../anticipos/anticipoService.js'
 import { holdExpired } from '../anticipos/anticipoModel.js';
 
 const TZ = process.env.APP_TIMEZONE || 'America/La_Paz';
-export const MIN_ANTICIPACION_MIN = 30; // igual que ClienteApp
+// Anticipación mínima: la de Configuración → Negocio (businessSettings.minAdvanceMinutes).
+// 0 = sin límite (solo se rechazan horas que ya pasaron).
+export function minAnticipacion(negocio) {
+  const n = Number(negocio?.businessSettings?.minAdvanceMinutes);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+function textoAnticipacion(min) {
+  if (min % 1440 === 0) return `${min / 1440} ${min === 1440 ? 'día' : 'días'}`;
+  if (min % 60 === 0) return `${min / 60} ${min === 60 ? 'hora' : 'horas'}`;
+  return `${min} minutos`;
+}
 
 const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -152,16 +163,20 @@ export async function listBusyAppointments(negocioId, date) {
 export async function createPublicBooking(body, { ahora = new Date() } = {}) {
   const r = validarReserva(body);
 
-  if (minutosHasta(r.date, r.time, ahora) < MIN_ANTICIPACION_MIN) {
-    throw new BookingError(`Las reservas online deben hacerse con al menos ${MIN_ANTICIPACION_MIN} minutos de anticipación.`, 409, 'TOO_SOON');
-  }
-
   // Servicios desde el catálogo: nombre y duración reales.
   const negocioRef = db.collection('negocios').doc(r.negocioId);
   const [negocioSnap, ...snaps] = await Promise.all([
     negocioRef.get(),
     ...r.serviceIds.map((id) => negocioRef.collection('servicios').doc(id).get()),
   ]);
+  const minAdv = minAnticipacion(negocioSnap.data());
+  const faltan = minutosHasta(r.date, r.time, ahora);
+  if (faltan < 0) {
+    throw new BookingError('Esa hora ya pasó. Elige otro horario.', 409, 'TOO_SOON');
+  }
+  if (faltan < minAdv) {
+    throw new BookingError(`Las reservas online deben hacerse con al menos ${textoAnticipacion(minAdv)} de anticipación.`, 409, 'TOO_SOON');
+  }
   const intake = intakeDeReserva(negocioSnap.data() || {}, r.intake, ahora);
   if (snaps.some((s) => !s.exists)) {
     throw new BookingError('Un servicio ya no existe. Actualiza la página e inténtalo de nuevo.', 409, 'SERVICE_GONE');

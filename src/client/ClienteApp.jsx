@@ -613,9 +613,17 @@ export default function App({ negocioSlug, proId } = {}) {
     const reservationDate = new Date(year, month - 1, day, hour, minute, 0, 0);
     const diffMinutes = (reservationDate.getTime() - now.getTime()) / 60000;
 
-    if (diffMinutes < 30) {
-     triggerToast("Las reservas online deben realizarse con al menos 30 minutos de anticipación.", 'error');
-     return;
+    const minAdvance = businessSettings?.minAdvanceMinutes || 0;
+    if (diffMinutes < 0) {
+      triggerToast("Esa hora ya pasó. Elige otro horario.", 'error');
+      return;
+    }
+    if (diffMinutes < minAdvance) {
+      const txt = minAdvance % 1440 === 0 ? `${minAdvance / 1440} ${minAdvance === 1440 ? 'día' : 'días'}`
+        : minAdvance % 60 === 0 ? `${minAdvance / 60} ${minAdvance === 60 ? 'hora' : 'horas'}`
+        : `${minAdvance} minutos`;
+      triggerToast(`Las reservas online deben realizarse con al menos ${txt} de anticipación.`, 'error');
+      return;
     }
     setLoading(true);
     try {
