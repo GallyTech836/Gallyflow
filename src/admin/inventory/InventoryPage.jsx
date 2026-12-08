@@ -101,10 +101,12 @@ function QuickChip({ icon: Icon, label, onClick, tone = 'neutral', disabled = fa
       onClick={onClick}
       disabled={disabled}
       title={title || label}
-      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
+      aria-label={label}
+      className={`inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
     >
-      <Icon size={12} aria-hidden="true" />
-      {label}
+      <Icon size={14} aria-hidden="true" />
+      {/* En escritorio la tabla va en media pantalla: solo ícono (el nombre sale al pasar el mouse). */}
+      <span className="lg:hidden min-[1700px]:inline">{label}</span>
     </button>
   );
 }
@@ -359,21 +361,37 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     return <Badge tone={tone}><span className="nx-num">{shown}</span></Badge>;
   };
   const movementColumns = [
-    { key: 'when', header: 'Fecha', render: (m) => <span className="nx-num whitespace-nowrap text-nexus-text-secondary">{fmtTs(m.createdAt)}</span> },
-    { key: 'product', header: 'Producto', primary: true, render: (m) => <span className="font-medium text-nexus-text">{m.productName || '—'}</span> },
     {
-      key: 'type',
-      header: 'Tipo',
+      key: 'product',
+      header: 'Movimiento',
+      primary: true,
       render: (m) => (
         <span className="block min-w-0">
-          <span className="block whitespace-nowrap text-nexus-text">{m.type === 'entrega' ? 'Entrega' : MOVEMENT_LABELS[m.type] || m.type}</span>
-          {movementDetail(m) !== '—' && movementDetail(m) !== 'Venta' && <span className="block truncate text-xs text-nexus-text-muted">{movementDetail(m)}</span>}
+          <span className="block truncate font-medium text-nexus-text">{m.productName || '—'}</span>
+          <span className="block truncate text-xs text-nexus-text-muted">
+            {m.type === 'entrega' ? 'Entrega' : MOVEMENT_LABELS[m.type] || m.type}
+            {movementDetail(m) !== '—' && movementDetail(m) !== 'Venta' ? ` · ${movementDetail(m)}` : ''}
+          </span>
         </span>
       ),
+    },
+    {
+      key: 'when',
+      header: 'Fecha',
+      render: (m) => {
+        const [day, time] = fmtTs(m.createdAt).split(' ');
+        return (
+          <span className="nx-num block whitespace-nowrap">
+            <span className="block text-nexus-text-secondary">{day}</span>
+            {time && <span className="block text-xs text-nexus-text-muted">{time}</span>}
+          </span>
+        );
+      },
     },
     { key: 'qty', header: 'Cambio', align: 'right', render: movementChange },
     { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
   ];
+
 
 
   const headerActions = (
@@ -438,9 +456,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         />
       </div>
 
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-5">
+        <div className="min-w-0 space-y-4 xl:col-span-3">
           <Panel
-            className="lg:col-span-2"
             title="Productos"
           >
             <div className="mb-3 flex flex-col gap-2 sm:flex-row">
@@ -516,9 +534,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                   const have = stockOf(p, scope === 'all' ? 'all' : scope, branches);
                   return (
                     <span className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
-                      {isSellable(p) && <QuickChip icon={CheckCircle2} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
+                      {isSellable(p) && <QuickChip icon={ShoppingCart} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
                       {activePros.length > 0 && <QuickChip icon={Truck} label="Entregar" tone="warning" disabled={have <= 0} onClick={() => setDeliveryModal({ productId: p.id })} />}
-                      <QuickChip icon={RefreshCw} label="Reabastecer" tone="neutral" title="Entrada, salida, conteo o traspaso" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
+                      <QuickChip icon={RefreshCw} label="Reabastecer" tone="neutral" title="Reabastecer (entrada, salida, conteo o traspaso)" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
                       <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
                     </span>
                   );
@@ -550,7 +568,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               </div>
             </div>
           </Panel>
+        </div>
 
+        <div className="min-w-0 space-y-4 xl:col-span-2">
           <Panel
             title={`Entregas a ${prosLabel.toLowerCase()}`}
           >
@@ -600,7 +620,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
             )}
           </Panel>
 
-          <Panel className="lg:col-span-2" title="Movimientos recientes" icon={History}>
+          <Panel title="Movimientos recientes" icon={History}>
             {loadingMov ? <LoadingState /> : (
               <ResponsiveTable
                 rows={visibleMovements.slice(0, RECENT_MOVEMENTS)}
@@ -616,6 +636,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               </button>
             )}
           </Panel>
+        </div>
       </div>
 
       {/* ───────────── Listados completos ───────────── */}
