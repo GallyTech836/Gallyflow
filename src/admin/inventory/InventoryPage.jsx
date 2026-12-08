@@ -31,7 +31,6 @@ import DeliveryModal from './DeliveryModal';
 
 const RECENT_MOVEMENTS = 6;
 const RECENT_DURATIONS = 5;
-const CARD_BTN = 'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-nexus-border bg-nexus-surface px-2.5 text-xs font-semibold text-nexus-text hover:bg-nexus-surface-hover disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer';
 
 const fmtDate = (ymd) => {
   const [y, m, d] = String(ymd || '').split('-');
@@ -423,14 +422,12 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           icon={ShoppingCart}
           title="Ventas de hoy"
           value={money(summary.todayIncome)}
-          action={<button type="button" onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)} className={CARD_BTN}><Plus size={14} aria-hidden="true" />Vender</button>}
           detail={isCurrentMonth ? `${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}` : 'Del mes actual'}
         />
         <SummaryCard
           icon={Truck}
           title="Entregas del mes"
           value={`${monthDeliveries.length} ${monthDeliveries.length === 1 ? 'entrega' : 'entregas'}`}
-          action={<button type="button" onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver} className={CARD_BTN}><Plus size={14} aria-hidden="true" />Entregar</button>}
           detail={topReceiver ? `Más a ${topReceiver.name}` : null}
         />
         <SummaryCard
@@ -445,12 +442,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           <Panel
             className="lg:col-span-2"
             title="Productos"
-            actions={(
-              <>
-                <Button size="sm" icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Nueva venta</Button>
-                {finanzas && <Button size="sm" icon={ShoppingCart} onClick={() => setPurchaseOpen(true)} disabled={!products.length}>Registrar compra</Button>}
-              </>
-            )}
           >
             <div className="mb-3 flex flex-col gap-2 sm:flex-row">
               <div className="relative flex-1">
@@ -556,14 +547,12 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                 <Button variant="secondary" icon={History} onClick={() => setSalesListOpen(true)}>
                   Ver ventas{summary.count ? ` (${summary.count})` : ''}
                 </Button>
-                <Button icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Nueva venta</Button>
               </div>
             </div>
           </Panel>
 
           <Panel
             title={`Entregas a ${prosLabel.toLowerCase()}`}
-            actions={<Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
           >
             <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-nexus-border bg-nexus-background px-3 py-2.5">
               <p className="min-w-0 text-sm font-medium text-nexus-text" title="Se descuenta de sus comisiones al pagarlas.">Cobrar insumos al {proLabel}</p>
@@ -581,7 +570,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
             </div>
 
             {loadingDeliveries ? <LoadingState /> : durationRows.length === 0 ? (
-              <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${proLabel} y Nexus calcula cuánto le dura.`} />
+              <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${proLabel} y Nexus calcula cuánto le dura.`} action={canDeliver && <Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })}>Entregar</Button>} />
             ) : (
               <ul className="space-y-2">
                 {durationRows.slice(0, RECENT_DURATIONS).map((r) => (
