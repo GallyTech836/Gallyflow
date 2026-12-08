@@ -3031,7 +3031,7 @@ const { heroConfig } = useHeroConfig(negocioId);
         {/* CABECERA (Fase 4). En celular: menú + título + acción principal en una
             fila, y los controles de periodo/sucursal debajo, con áreas de 40px. */}
         <header className="sticky top-0 bg-nexus-background/95 backdrop-blur-md border-b border-nexus-border px-3 py-3 sm:px-4 md:px-6 flex flex-col xl:flex-row xl:items-center justify-between gap-3 z-25">
-          <div className="flex items-center gap-2 sm:gap-3 min-w-0 w-full xl:w-auto">
+          <div className={`flex items-center gap-2 sm:gap-3 min-w-0 w-full ${activeTab === 'inventory' ? 'xl:flex-1' : 'xl:w-auto'}`}>
             <button
               type="button"
               onClick={() => setIsMobileSidebarOpen(true)}

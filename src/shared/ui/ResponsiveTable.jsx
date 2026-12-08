@@ -7,6 +7,8 @@
  * actions?(row): botones de la fila (se muestran en ambas vistas).
  * onRowClick?(row): fila/tarjeta clickeable.
  * breakpoint: desde qué ancho se usa la tabla ('md' por defecto).
+ * desktopScrollClassName: clases extra para la tabla de escritorio (p. ej. un
+ *   alto máximo con scroll); el encabezado queda fijo arriba al deslizar.
  * mobileActions: 'top' (junto al título, para íconos) o 'bottom' (debajo, a lo
  *   ancho, para botones con texto). Solo afecta a las tarjetas de celular.
  */
@@ -23,6 +25,7 @@ export default function ResponsiveTable({
   breakpoint = 'md',
   mobileActions = 'top',
   className = '',
+  desktopScrollClassName = '',
 }) {
   const [desktopCls, mobileCls] = SHOW[breakpoint] || SHOW.md;
   const cell = (col, row) => (col.render ? col.render(row) : row[col.key]);
@@ -34,9 +37,9 @@ export default function ResponsiveTable({
   return (
     <div className={className}>
       {/* Escritorio */}
-      <div className={`${desktopCls} overflow-x-auto rounded-xl border border-nexus-border bg-nexus-surface`}>
+      <div className={`${desktopCls} overflow-x-auto rounded-xl border border-nexus-border bg-nexus-surface ${desktopScrollClassName}`}>
         <table className="w-full text-left text-sm">
-          <thead className="border-b border-nexus-border bg-nexus-background">
+          <thead className={`border-b border-nexus-border bg-nexus-background ${desktopScrollClassName ? 'sticky top-0 z-10' : ''}`}>
             <tr>
               {columns.map((c) => (
                 <th key={c.key} scope="col" className={`px-4 py-3 text-xs font-semibold text-nexus-text-secondary ${ALIGN[c.align] || ''}`}>{c.header}</th>
