@@ -13,10 +13,10 @@ import { saveBusinessSettings } from '../../shared/businessSettings/businessSett
 import { cloudinaryThumb } from '../../shared/cloudinary/uploadImage';
 import {
   branchOptions, stockOf, stockStatus, STOCK_STATUS, SALE_STATUS, MOVEMENT_LABELS,
-  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, todayLocal, isSellable,
+  salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, todayLocal, isSellable,
 } from './inventoryModel';
 import { deleteProduct, markSalePaid, voidSale, waiveDeliveryCharge } from './inventoryApi';
-import { useProducts, useSales, useMovements, useDeliveries } from './useInventory';
+import { useProducts, useSalesRange, useMovements, useDeliveries } from './useInventory';
 import ProductModal from './ProductModal';
 import StockModal from './StockModal';
 import SaleModal from './SaleModal';
@@ -47,12 +47,8 @@ const tsDay = (ts) => {
   const d = ts?.toDate ? ts.toDate() : null;
   return d ? todayLocal(d) : null;
 };
-const monthLabel = (ym) => {
-  const [y, m] = String(ym || '').split('-').map(Number);
-  if (!y || !m) return '';
-  const s = new Date(y, m - 1, 1).toLocaleDateString('es-BO', { month: 'long', year: 'numeric' });
-  return s.charAt(0).toUpperCase() + s.slice(1);
-};
+// Texto del periodo elegido en la cabecera (Día / Semana / Mes / Año).
+const PERIOD_WORD = { dia: 'del día', semana: 'de la semana', mes: 'del mes', 'año': 'del año' };
 
 /** Tarjeta de resumen: título con ícono, acción opcional y cifra principal. */
 // Mismo estilo que el Panel general y Finanzas: tarjetas rounded-xl con
@@ -151,7 +147,10 @@ function useHeaderSlot() {
   return el;
 }
 
-export default function InventoryPage({ negocioId, branches = [], clients = [], professionals = [], user, onToast, finanzas = false }) {
+export default function InventoryPage({
+  negocioId, branches = [], clients = [], professionals = [], user, onToast, finanzas = false,
+  branchId = null, periodStart, periodEnd, periodView = 'dia',
+}) {
   const { t } = useBusinessTerms();
   const proLabel = t('professional').toLowerCase();
   const prosLabel = t('professionals');
@@ -160,13 +159,21 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   const headerSlot = useHeaderSlot();
   const opts = useMemo(() => branchOptions(branches), [branches]);
   const multi = opts.length > 1;
-  const [branchKey, setBranchKey] = useState('all');
-  const scope = multi ? (opts.some((b) => b.key === branchKey) ? branchKey : 'all') : opts[0].key;
+  // Sucursal y periodo vienen de la cabecera del admin, como en el resto de Nexus.
+  const scope = multi ? (opts.some((b) => b.key === branchId) ? branchId : 'all') : opts[0].key;
+  const today = todayLocal();
+  const start = periodStart || today;
+  const end = periodEnd || today;
+  const periodWord = PERIOD_WORD[periodView] || 'del periodo';
+  const inPeriod = (ymd) => !!ymd && ymd >= start && ymd <= end;
 
   // ── Datos (todo en una pantalla) ──
   const { products, loading: loadingProducts } = useProducts(negocioId);
-  const [month, setMonth] = useState(currentMonth());
-  const { sales, loading: loadingSales } = useSales(negocioId, month, true);
+  const rawSales = useSalesRange(negocioId, start, end, true);
+  const sales = useMemo(
+    () => [...rawSales].sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)),
+    [rawSales],
+  );
   const { movements, loading: loadingMov } = useMovements(negocioId, true);
   const { deliveries, loading: loadingDeliveries } = useDeliveries(negocioId, true);
   const chargeEnabled = !!businessSettings?.chargeSupplyDeliveries;
@@ -207,7 +214,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   // ── Ventas ──
   const visibleSales = useMemo(() => (scope === 'all' ? sales : sales.filter((s) => s.branchKey === scope)), [sales, scope]);
   const summary = useMemo(() => salesSummary(visibleSales), [visibleSales]);
-  const isCurrentMonth = month === currentMonth();
   const recentSales = useMemo(() => visibleSales.filter((v) => v.status !== 'void').slice(0, 3), [visibleSales]);
 
   // ── Entregas ──
@@ -215,7 +221,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     () => deliveries.filter((d) => scope === 'all' || d.branchKey === scope),
     [deliveries, scope],
   );
-  const monthDeliveries = useMemo(() => scopedDeliveries.filter((d) => String(d.date || '').startsWith(currentMonth())), [scopedDeliveries]);
+  const monthDeliveries = useMemo(() => scopedDeliveries.filter((d) => inPeriod(d.date)), [scopedDeliveries, start, end]); // eslint-disable-line react-hooks/exhaustive-deps
   const topReceiver = useMemo(() => {
     const count = {};
     for (const d of monthDeliveries) count[d.professionalId] = (count[d.professionalId] || 0) + 1;
@@ -239,11 +245,16 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   }, [products, proName]);
 
   // ── Movimientos ──
-  const visibleMovements = useMemo(
+  const scopedMovements = useMemo(
     () => (scope === 'all' ? movements : movements.filter((m) => m.branchKey === scope || m.toBranchKey === scope)),
     [movements, scope],
   );
-  const todayMovements = useMemo(() => visibleMovements.filter((m) => tsDay(m.createdAt) === todayLocal()).length, [visibleMovements]);
+  // Movimientos del periodo elegido (de los últimos 100 que se leen).
+  const visibleMovements = useMemo(
+    () => scopedMovements.filter((m) => { const d = tsDay(m.createdAt); return !d || (d >= start && d <= end); }),
+    [scopedMovements, start, end],
+  );
+  const todayMovements = visibleMovements.length;
 
   // ── Modales ──
   const [productModal, setProductModal] = useState(null); // { product|null }
@@ -394,14 +405,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     <div className="space-y-6 animate-fadeIn">
       {headerSlot && createPortal(headerActions, headerSlot)}
 
-      {multi && (
-        <div className="flex justify-end">
-          <Select aria-label="Sucursal" value={scope} onChange={(e) => setBranchKey(e.target.value)} className="sm:w-56">
-            <option value="all">Todas las sucursales</option>
-            {opts.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
-          </Select>
-        </div>
-      )}
 
       {/* ── Resumen ── */}
       <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
@@ -411,10 +414,10 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           detail={(kpis.low + kpis.out) > 0 ? `${kpis.low + kpis.out} con bajo stock` : `${kpis.count} ${kpis.count === 1 ? 'producto' : 'productos'} · ${money(kpis.value)}`}
           tone={(kpis.low + kpis.out) > 0 ? 'danger' : undefined}
         />
-        <Kpi label="Ventas de hoy" value={money(summary.todayIncome)} detail={isCurrentMonth ? `${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}` : 'Del mes actual'} />
-        <Kpi label="Entregas del mes" value={monthDeliveries.length} detail={topReceiver ? `Más a ${topReceiver.name}` : 'Sin entregas'} />
+        <Kpi label={`Ventas ${periodWord}`} value={money(summary.income)} detail={`${summary.count} ${summary.count === 1 ? 'venta' : 'ventas'}${summary.pending > 0 ? ` · ${money(summary.pending)} por cobrar` : ''}`} />
+        <Kpi label={`Entregas ${periodWord}`} value={monthDeliveries.length} detail={topReceiver ? `Más a ${topReceiver.name}` : 'Sin entregas'} />
         <Kpi
-          label="Movimientos de hoy"
+          label={`Movimientos ${periodWord}`}
           value={todayMovements}
           detail={chargeEnabled && pendingCharges > 0 ? `Insumos por descontar: ${money(pendingCharges)}` : 'Ventas, entregas y ajustes'}
         />
@@ -424,8 +427,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         {/* Ventas del mes */}
         <Card
           className="lg:col-span-3"
-          title="Ventas del mes"
-          right={<div className="w-40"><Input type="month" aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value || currentMonth())} className="nx-num h-9" /></div>}
+          title={`Ventas ${periodWord}`}
         >
           <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
             <div>
@@ -450,7 +452,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               ))}
             </div>
           ) : (
-            <p className="mt-3 text-sm text-nexus-text-secondary">Sin ventas en este mes.</p>
+            <p className="mt-3 text-sm text-nexus-text-secondary">Sin ventas en este periodo.</p>
           )}
           {summary.count > 0 && (
             <Button variant="secondary" size="sm" className="mt-3 self-start" onClick={() => setSalesListOpen(true)}>Ver ventas ({summary.count})</Button>
@@ -564,9 +566,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         </Card>
 
         {/* Movimientos */}
-        <Card className="lg:col-span-2" title="Movimientos recientes">
+        <Card className="lg:col-span-2" title={`Movimientos ${periodWord}`}>
           {loadingMov ? <LoadingState /> : visibleMovements.length === 0 ? (
-            <p className="py-4 text-sm text-nexus-text-secondary">Sin movimientos todavía.</p>
+            <p className="py-4 text-sm text-nexus-text-secondary">Sin movimientos en este periodo.</p>
           ) : (
             <div className={`divide-y divide-nexus-border ${LIST_SCROLL}`}>
               {visibleMovements.slice(0, RECENT_MOVEMENTS).map(movementRow)}
@@ -580,8 +582,8 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
 
       {/* ───────────── Listados completos ───────────── */}
       {salesListOpen && (
-        <Modal onClose={() => setSalesListOpen(false)} size="xl" title={`Ventas de ${monthLabel(month)}`} description={`${summary.count} ${summary.count === 1 ? 'venta' : 'ventas'} · cobrado ${money(summary.income)}`}>
-          {loadingSales ? <LoadingState /> : (
+        <Modal onClose={() => setSalesListOpen(false)} size="xl" title={`Ventas ${periodWord}`} description={`${summary.count} ${summary.count === 1 ? 'venta' : 'ventas'} · cobrado ${money(summary.income)}`}>
+          {(
             <ResponsiveTable
               rows={visibleSales}
               rowKey={(s) => s.id}
