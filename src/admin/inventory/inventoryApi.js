@@ -9,7 +9,7 @@ import {
   } from 'firebase/firestore';
   import { db } from '../../firebase/config';
   import {
-    GENERAL_KEY, branchOptions, stockOf, toInt, cleanProduct,
+    GENERAL_KEY, branchOptions, stockOf, toInt, cleanProduct, nextDeliveryStats,
   } from './inventoryModel';
   
   const productosCol = (negocioId) => collection(db, 'negocios', negocioId, 'productos');
@@ -158,6 +158,10 @@ import {
         });
       });
       const total = Math.round(items.reduce((s, i) => s + (Number(i.subtotal) || 0), 0) * 100) / 100;
+      const sellerId = sale.sellerId || null;
+      const commissionTotal = sellerId
+        ? Math.round(items.reduce((s, i) => s + (Number(i.commission) || 0), 0) * 100) / 100
+        : 0;
       tx.set(saleRef, {
         date: sale.date,
         branchKey,
@@ -169,6 +173,10 @@ import {
         paymentMethod: sale.paymentMethod || 'Efectivo',
         status: sale.status === 'pending' ? 'pending' : 'paid',
         notes: String(sale.notes || '').slice(0, 500),
+        sellerId,
+        sellerName: sellerId ? String(sale.sellerName || '').slice(0, 120) : '',
+        commissionTotal,
+        commissionPaid: false,
         createdBy: uid,
         createdAt: serverTimestamp(),
         ...(sale.status === 'pending' ? {} : { paidAt: serverTimestamp() }),
@@ -195,6 +203,8 @@ import {
       if (sale.status === 'void') throw new Error('La venta ya estaba anulada.');
       // Venta que ya entró en una caja cerrada: anularla descuadraría la caja y Finanzas.
       if (sale.cashSessionId) throw new Error('Esta venta ya está en una caja cerrada: no se puede anular.');
+      // Comisión ya pagada al vendedor: anularla descuadraría ese pago.
+      if (sale.commissionPaid) throw new Error('La comisión de esta venta ya se pagó: no se puede anular.');
       const items = Array.isArray(sale.items) ? sale.items : [];
       const refs = items.map((i) => doc(productosCol(negocioId), i.productId));
       const snaps = await Promise.all(refs.map((r) => tx.get(r)));
@@ -214,3 +224,57 @@ import {
     });
   }
   
+  /**
+   * Entrega de un insumo a un profesional. Descuenta el stock de la sucursal,
+   * deja el movimiento 'entrega' y actualiza cuánto le duró la entrega anterior
+   * del mismo producto (productos/{id}.deliveryStats[professionalId]).
+   * chargeAmount > 0: se le descontará de sus comisiones al pagarlas.
+   */
+  export async function deliverSupply(negocioId, {
+    productId, branchKey, qty, professional, date, chargeAmount = 0, reason = '', branches = [], uid = null,
+  }) {
+    const amount = Math.max(0, toInt(qty));
+    if (amount <= 0) throw new Error('Ingresa una cantidad mayor a 0.');
+    if (!professional?.id) throw new Error('Elige a quién se le entrega.');
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(date || ''))) throw new Error('Elige la fecha de la entrega.');
+    const charge = Math.max(0, Math.round((Number(chargeAmount) || 0) * 100) / 100);
+    const ref = doc(productosCol(negocioId), productId);
+    const movRef = doc(movCol(negocioId));
+    return runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('El producto ya no existe.');
+      const product = { id: snap.id, ...snap.data() };
+      const before = stockOf(product, branchKey, branches);
+      const after = before - amount;
+      if (after < 0) throw new Error(`Solo hay ${before} unidades en esta sucursal.`);
+      const { stats, previous } = nextDeliveryStats(product.deliveryStats?.[professional.id], { date, qty: amount });
+      tx.update(ref, {
+        ...stockFields(product, branchKey, after, branches),
+        [`deliveryStats.${professional.id}`]: stats,
+        updatedAt: serverTimestamp(),
+      });
+      tx.set(movRef, {
+        type: 'entrega', productId, productName: product.name || '',
+        branchKey, branchName: branchNameOf(branches, branchKey),
+        qty: -amount, before, after, reason: String(reason || '').slice(0, 120),
+        professionalId: professional.id, professionalName: professional.name || '',
+        date,
+        chargeAmount: charge, chargeDeducted: 0, chargePaid: charge <= 0, chargeDeductions: [],
+        prevDate: previous?.date || null, prevQty: previous?.qty ?? null, daysSincePrevious: previous?.days ?? null,
+        createdBy: uid, createdAt: serverTimestamp(),
+      });
+      return { movementId: movRef.id, previous, after };
+    });
+  }
+
+  /** Anula el cobro pendiente de una entrega (la entrega y el stock no cambian). */
+  export async function waiveDeliveryCharge(negocioId, movementId) {
+    const ref = doc(movCol(negocioId), movementId);
+    await runTransaction(db, async (tx) => {
+      const snap = await tx.get(ref);
+      if (!snap.exists()) throw new Error('La entrega ya no existe.');
+      const m = snap.data();
+      if (m.chargePaid) throw new Error('Ese cobro ya se descontó.');
+      tx.update(ref, { chargePaid: true, chargeWaived: true, chargeWaivedAt: serverTimestamp() });
+    });
+  }

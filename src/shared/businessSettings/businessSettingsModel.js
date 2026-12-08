@@ -14,6 +14,7 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   minAdvanceMinutes: 0,
   paymentMethods: [...DEFAULT_PAYMENT_METHODS],
   closedDays: [], // días cerrados / feriados (ver closedDaysModel.js)
+  chargeSupplyDeliveries: false, // Inventario: cobrar al profesional los insumos que se le entregan
 };
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -39,5 +40,6 @@ export function normalizeBusinessSettings(raw) {
     : [];
   const paymentMethods = rawMethods.length > 0 ? [...new Set(rawMethods)] : [...DEFAULT_PAYMENT_METHODS];
   const closedDays = normalizeClosedDays(raw?.closedDays);
-  return { schedule, minAdvanceMinutes, paymentMethods, closedDays };
+  const chargeSupplyDeliveries = raw?.chargeSupplyDeliveries === true;
+  return { schedule, minAdvanceMinutes, paymentMethods, closedDays, chargeSupplyDeliveries };
 }

@@ -18,6 +18,23 @@
 //       reason, saleId?, purchaseId?, createdBy, createdAt }
 //   Las compras (type 'compra') las escribe el backend: /api/finanzas/compras.
 //
+// Entregas de insumos a profesionales (type 'entrega' en movimientosInventario):
+//     { ...movimiento, professionalId, professionalName, date 'AAAA-MM-DD',
+//       chargeAmount (0 = no se cobra), chargeDeducted, chargePaid,
+//       chargeDeductions: [{ paymentId, amount, at }],
+//       prevDate|null, prevQty|null, daysSincePrevious|null }
+//   El cobro se descuenta de las comisiones al pagarlas (backend, cashService),
+//   solo si businessSettings.chargeSupplyDeliveries está activo.
+//   Duración: productos/{id}.deliveryStats[professionalId] =
+//     { lastDate, lastQty, deliveries, samples, sumDaysPerUnit }
+//
+// Comisión por venta de productos:
+//   productos/{id}.commission = { enabled, type: '%'|'Bs', value,
+//     overrides: { [professionalId]: { type, value } } }
+//   '%' sobre el subtotal de la línea; 'Bs' por unidad vendida.
+//   La venta guarda sellerId, sellerName, items[].commission, commissionTotal,
+//   commissionPaid. Solo cuentan las ventas pagadas (status 'paid').
+//
 // Stock POR SUCURSAL: la clave es el id de la sucursal (estable aunque se
 // renombre). Un negocio sin sucursales usa la clave 'general'.
 
@@ -43,6 +60,7 @@ export const MOVEMENT_LABELS = {
   venta: 'Venta',
   anulacion: 'Venta anulada',
   compra: 'Compra',
+  entrega: 'Entrega a profesional',
 };
 
 export const ADJUST_REASONS = {
@@ -133,11 +151,15 @@ export function cleanProduct(form) {
     cost,
     minStock: Math.max(0, toInt(form.minStock, 0)),
     image: typeof form.image === 'string' ? form.image.trim() : '',
+    commission: cleanCommission(form.commission),
   };
 }
 
-/** Agrupa ítems repetidos (mismo producto) y calcula subtotales/total. */
-export function buildSaleItems(rows, productsById) {
+/**
+ * Agrupa ítems repetidos (mismo producto) y calcula subtotales/total.
+ * Con `sellerId`, cada ítem lleva la comisión del vendedor (queda fija en la venta).
+ */
+export function buildSaleItems(rows, productsById, sellerId = null) {
   const map = new Map();
   for (const r of rows || []) {
     const p = productsById[r.productId];
@@ -148,9 +170,14 @@ export function buildSaleItems(rows, productsById) {
     if (prev) prev.qty += qty;
     else map.set(p.id, { productId: p.id, name: p.name, price, qty });
   }
-  const items = [...map.values()].map((i) => ({ ...i, subtotal: Math.round(i.price * i.qty * 100) / 100 }));
+  const items = [...map.values()].map((i) => {
+    const item = { ...i, subtotal: Math.round(i.price * i.qty * 100) / 100 };
+    if (sellerId) item.commission = lineCommission(productsById[i.productId], sellerId, i);
+    return item;
+  });
   const total = Math.round(items.reduce((s, i) => s + i.subtotal, 0) * 100) / 100;
-  return { items, total };
+  const commissionTotal = Math.round(items.reduce((s, i) => s + (Number(i.commission) || 0), 0) * 100) / 100;
+  return { items, total, commissionTotal };
 }
 
 export function salesSummary(sales = [], today = todayLocal()) {
@@ -165,3 +192,114 @@ export function salesSummary(sales = [], today = todayLocal()) {
     todayIncome: sum(todayList.filter((s) => s.status === 'paid')),
   };
 }
+
+// ───────────── Entregas de insumos a profesionales ─────────────
+
+/** Días entre dos fechas 'AAAA-MM-DD' (b - a). null si alguna no es válida. */
+export function daysBetween(a, b) {
+  const re = /^\d{4}-\d{2}-\d{2}$/;
+  if (!re.test(String(a || '')) || !re.test(String(b || ''))) return null;
+  const [y1, m1, d1] = a.split('-').map(Number);
+  const [y2, m2, d2] = b.split('-').map(Number);
+  return Math.round((Date.UTC(y2, m2 - 1, d2) - Date.UTC(y1, m1 - 1, d1)) / 86400000);
+}
+
+/**
+ * Nuevo resumen de duración al registrar una entrega. Lo que se mide es el
+ * tiempo entre entregas: la entrega anterior (de prevQty unidades) "duró"
+ * los días que pasaron hasta esta, repartidos por unidad.
+ * Una entrega con fecha anterior a la última no suma muestra.
+ */
+export function nextDeliveryStats(prev, { date, qty }) {
+  const stats = prev && typeof prev === 'object' ? prev : null;
+  const units = Math.max(1, toInt(qty, 1));
+  const deliveries = (toInt(stats?.deliveries) || 0) + 1;
+  let samples = toInt(stats?.samples) || 0;
+  let sumDaysPerUnit = Number(stats?.sumDaysPerUnit) || 0;
+  const days = stats?.lastDate ? daysBetween(stats.lastDate, date) : null;
+  const sample = days !== null && days >= 0 ? days / Math.max(1, toInt(stats.lastQty, 1)) : null;
+  if (sample !== null) { samples += 1; sumDaysPerUnit += sample; }
+  const keepLast = stats?.lastDate && days !== null && days < 0;
+  return {
+    stats: {
+      lastDate: keepLast ? stats.lastDate : date,
+      lastQty: keepLast ? toInt(stats.lastQty, 1) : units,
+      deliveries,
+      samples,
+      sumDaysPerUnit: Math.round(sumDaysPerUnit * 100) / 100,
+    },
+    previous: stats?.lastDate ? { date: stats.lastDate, qty: toInt(stats.lastQty, 1), days: days !== null && days >= 0 ? days : null } : null,
+  };
+}
+
+/** Días promedio que dura una unidad (null si todavía no hay dos entregas). */
+export function avgDaysPerUnit(stats) {
+  const samples = toInt(stats?.samples);
+  if (!samples) return null;
+  return Math.round(((Number(stats.sumDaysPerUnit) || 0) / samples) * 10) / 10;
+}
+
+export function fmtDays(n) {
+  if (n === null || n === undefined) return '—';
+  const v = Math.round(Number(n) * 10) / 10;
+  return `${Number.isInteger(v) ? v : v.toFixed(1)} ${v === 1 ? 'día' : 'días'}`;
+}
+
+/** Monto sugerido a cobrar por una entrega: costo (o precio si no hay costo) × cantidad. */
+export function suggestedCharge(product, qty) {
+  const unit = product?.cost !== null && product?.cost !== undefined && product?.cost !== '' ? Number(product.cost) : Number(product?.price);
+  return Math.round((Number.isFinite(unit) ? unit : 0) * Math.max(0, toInt(qty)) * 100) / 100;
+}
+
+/** Saldo que falta descontar de una entrega cobrada. */
+export function chargeRemaining(m) {
+  if (!m || m.type !== 'entrega' || m.chargePaid) return 0;
+  return Math.max(0, Math.round(((Number(m.chargeAmount) || 0) - (Number(m.chargeDeducted) || 0)) * 100) / 100);
+}
+
+// ───────────── Comisión por venta de productos ─────────────
+
+export const COMMISSION_TYPES = [
+  { value: '%', label: '%' },
+  { value: 'Bs', label: 'Bs por unidad' },
+];
+
+const cleanRule = (r) => {
+  const type = r?.type === 'Bs' ? 'Bs' : '%';
+  let value = Math.max(0, Number(r?.value) || 0);
+  if (type === '%') value = Math.min(100, value);
+  return { type, value: Math.round(value * 100) / 100 };
+};
+
+/** Normaliza la comisión del formulario de producto. */
+export function cleanCommission(c) {
+  const enabled = !!c?.enabled;
+  const base = cleanRule(c);
+  const overrides = {};
+  for (const [proId, r] of Object.entries(c?.overrides || {})) {
+    if (!proId || !r) continue;
+    if (r.value === '' || r.value === null || r.value === undefined) continue;
+    overrides[proId] = cleanRule(r);
+  }
+  return { enabled, ...base, overrides };
+}
+
+/** Regla que aplica a un profesional: la suya si tiene excepción, si no la del producto. */
+export function commissionRuleFor(product, professionalId) {
+  const c = product?.commission;
+  if (!c?.enabled) return null;
+  const own = professionalId ? c.overrides?.[professionalId] : null;
+  return cleanRule(own || c);
+}
+
+/** Comisión de una línea de venta: '%' sobre el subtotal, 'Bs' por unidad. */
+export function lineCommission(product, professionalId, { price, qty }) {
+  const rule = commissionRuleFor(product, professionalId);
+  if (!rule || !professionalId) return 0;
+  const units = Math.max(0, toInt(qty));
+  const subtotal = (Number(price) || 0) * units;
+  const amount = rule.type === '%' ? subtotal * (rule.value / 100) : rule.value * units;
+  return Math.round(amount * 100) / 100;
+}
+
+export const describeRule = (rule) => (rule ? (rule.type === '%' ? `${rule.value}%` : `${rule.value} Bs c/u`) : 'Sin comisión');

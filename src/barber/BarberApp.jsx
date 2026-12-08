@@ -29,7 +29,7 @@ import { normalizeStaffPermissions, DEFAULT_STAFF_PERMISSIONS, canEditPart } fro
 import { checkWorkingHours } from '../shared/appointments/workingHours';
 import { useConfirm, useToasts, Modal, Button, Field, Input, SegmentedControl, LoadingState } from '../shared/ui';
 import CommissionPayModal from '../admin/cash/CommissionPayModal';
-import { collectMyCommissions } from '../shared/cash/staffCommissionApi';
+import { collectMyCommissions, getMyProductCommissions } from '../shared/cash/staffCommissionApi';
 import { usePromotions, usePromotionBranches } from '../shared/promotions/usePromotions';
 import { priceWithPromotions, promoInputsChanged } from '../shared/promotions/citaPromotions';
 import { getStatusCardClasses } from '../shared/appointments/statusModel';
@@ -1106,6 +1106,32 @@ const fetchByDate = async (subcollection, date) => {
   );
   const pendingToCollectAmount = pendingToCollect.reduce((sum, item) => sum + Number(item.commission || 0), 0);
 
+  // Comisiones de productos (ventas donde figura en «Vendido por») e insumos
+  // que se le descontarán. Las da el backend: el profesional no lee ventas
+  // ni el historial de entregas.
+  const [productComm, setProductComm] = useState(null);
+  const [productCommTick, setProductCommTick] = useState(0);
+  useEffect(() => {
+    if (activeTab !== 'comisiones' || !canSeeCommissions) return undefined;
+    let cancelled = false;
+    getMyProductCommissions(commissionPeriod).then((r) => {
+      if (!cancelled) setProductComm(r.ok ? r.data : null);
+    });
+    return () => { cancelled = true; };
+  }, [activeTab, canSeeCommissions, commissionPeriod, productCommTick]);
+  const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const productSales = productComm?.sales || [];
+  const productPendingSales = productSales.filter((v) => !v.paid);
+  const productDeductions = productComm?.pendingDeductions || [];
+  const collectCount = pendingToCollect.length + productPendingSales.length;
+  const collectGross = round2(pendingToCollectAmount + (productComm?.productsPending || 0));
+  const collectDeducted = Math.min(round2(productComm?.pendingDeductionsTotal || 0), collectGross);
+  const totalsWithProducts = {
+    total: round2(commissionSummary.comisionTotal + (productComm?.productsTotal || 0)),
+    paid: round2(commissionSummary.comisionPagada + (productComm?.productsPaid || 0)),
+    pending: round2(commissionSummary.comisionPendiente + (productComm?.productsPending || 0)),
+  };
+
   // --- DATOS OPERATIVOS Y GRÁFICOS SEGÚN PERIODO ---
   const performanceData = useMemo(() => {
     const barbtAppts = appointments.filter(appt => {
@@ -1766,26 +1792,26 @@ const fetchByDate = async (subcollection, date) => {
 
                   <div className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 relative overflow-hidden">
                     <span className="block text-xs text-nexus-text-muted font-bold">Comisión total</span>
-                    <span className="block text-2xl font-bold text-nexus-text mt-1">{commissionSummary.comisionTotal} Bs</span>
+                    <span className="block text-2xl font-bold text-nexus-text mt-1">{totalsWithProducts.total} Bs</span>
                   </div>
 
                   <div className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 relative overflow-hidden">
                     <span className="block text-xs text-nexus-text-muted font-bold">Pagada</span>
-                    <span className="block text-2xl font-bold text-nexus-text mt-1">{commissionSummary.comisionPagada} Bs</span>
+                    <span className="block text-2xl font-bold text-nexus-text mt-1">{totalsWithProducts.paid} Bs</span>
                   </div>
 
                   <div className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 relative overflow-hidden">
                     <span className="block text-xs text-nexus-text-muted font-bold">Pendiente</span>
-                    <span className="block text-2xl font-bold text-nexus-text mt-1">{commissionSummary.comisionPendiente} Bs</span>
+                    <span className="block text-2xl font-bold text-nexus-text mt-1">{totalsWithProducts.pending} Bs</span>
                   </div>
                 </div>
 
                 <div className="space-y-4">
                   <div className="flex items-center justify-between gap-3">
                     <h3 className="min-w-0 text-base font-bold text-nexus-text truncate">{t('services')}</h3>
-                    {pendingToCollect.length > 0 && (
+                    {collectCount > 0 && (
                       <Button size="sm" icon={Icons.Check} onClick={() => setCollectOpen(true)}>
-                        {`Cobrar todo (${pendingToCollect.length})`}
+                        {`Cobrar todo (${collectCount})`}
                       </Button>
                     )}
                   </div>
@@ -1829,6 +1855,49 @@ const fetchByDate = async (subcollection, date) => {
                     )}
                   </div>
                 </div>
+
+                {productSales.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-base font-bold text-nexus-text">Comisiones de productos</h3>
+                    {productSales.map((v) => (
+                      <div key={v.id} className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <span className="block font-bold text-nexus-text text-xs truncate">
+                            {v.items.map((i) => `${i.name} ×${i.qty}`).join(', ')}
+                          </span>
+                          <span className="block text-xs text-nexus-text-muted mt-1">{fechaCorta(v.date)} · Venta</span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="block text-sm font-bold text-nexus-text">Bs {v.commissionTotal}</span>
+                          <span className={`text-xs font-bold ${v.paid ? "text-nexus-text-muted" : "text-nexus-warning-text"}`}>
+                            {v.paid ? "Pagada" : "Pendiente"}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {productDeductions.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <h3 className="text-base font-bold text-nexus-text">Insumos descontados</h3>
+                      <span className="text-sm font-bold text-nexus-text">−{round2(productComm?.pendingDeductionsTotal)} Bs</span>
+                    </div>
+                    <div className="bg-nexus-surface border border-nexus-border rounded-2xl divide-y divide-nexus-border">
+                      {productDeductions.map((d) => (
+                        <div key={d.id} className="p-4 flex items-center justify-between gap-4">
+                          <span className="min-w-0 truncate text-xs font-bold text-nexus-text">
+                            {d.productName}{d.qty > 1 ? ` ×${d.qty}` : ''}
+                            <span className="block font-normal text-nexus-text-muted mt-1">{fechaCorta(d.date)}</span>
+                          </span>
+                          <span className="shrink-0 text-sm font-bold text-nexus-text">{d.amount} Bs</span>
+                        </div>
+                      ))}
+                    </div>
+                    <p className="text-xs text-nexus-text-muted">Se descuenta de tus comisiones al cobrarlas.</p>
+                  </div>
+                )}
 
               </div>
             )}
@@ -2148,13 +2217,14 @@ const fetchByDate = async (subcollection, date) => {
         <CommissionPayModal
           who="staff"
           professional={activeBarber}
-          amount={pendingToCollectAmount}
+          amount={collectGross}
+          deducted={collectDeducted}
           periodLabel={commissionPeriod.startDate === commissionPeriod.endDate
             ? fechaCorta(commissionPeriod.startDate)
             : `${fechaCorta(commissionPeriod.startDate)} – ${fechaCorta(commissionPeriod.endDate)}`}
           paymentMethods={businessSettings?.paymentMethods || ['Efectivo', 'QR', 'Transferencia', 'Tarjeta']}
           onPay={(method) => collectMyCommissions({ ...commissionPeriod, method })}
-          onClose={() => setCollectOpen(false)}
+          onClose={() => { setCollectOpen(false); setProductCommTick((n) => n + 1); }}
         />
       )}
 

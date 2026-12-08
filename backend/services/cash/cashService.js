@@ -22,6 +22,7 @@ import { db } from '../../config/firebase.js';
 import { getPinHash } from '../finance/pinStore.js';
 import { verifyPin } from '../finance/pin.js';
 import { calculateCommissionForCita } from '../finance/commissionModel.js';
+import { isPayableSale, chargeRemaining, pendingCharges, planDeductions, saleView } from './productCommissionModel.js';
 import {
   buildCobros, computeCashSummary, validateClose, isCashMethod, isRealPaymentMethod,
   round2, toMillis, cobroMillisDeCita, localDateKey, localDayStartMillis,
@@ -369,11 +370,16 @@ export async function correctCashSession(negocioId, sessionId, { pin, reason, ch
 // ───────────────────── Pago de comisiones ─────────────────────
 
 /**
- * Registra el pago de las comisiones PENDIENTES de un profesional en un rango.
- * En una transacción: marca las citas como pagadas y crea el pago, así un
+ * Registra el pago de las comisiones PENDIENTES de un profesional en un rango:
+ * servicios (citas completadas) y ventas de productos donde él figura en
+ * «Vendido por» (solo ventas pagadas). Si el negocio cobra los insumos
+ * entregados (businessSettings.chargeSupplyDeliveries), lo pendiente de esas
+ * entregas se descuenta del pago; lo que no alcanza queda para el próximo.
+ * En una transacción: marca citas y ventas como pagadas y crea el pago, así un
  * segundo clic (o dos pantallas a la vez) no paga lo mismo dos veces.
- * Efectivo: crea una salida de caja. Si la caja de esa sucursal está cerrada,
- * la salida queda pendiente y se descuenta de la próxima caja que se abra.
+ * Efectivo: crea una salida de caja por el monto neto. Si la caja de esa
+ * sucursal está cerrada, la salida queda pendiente y se descuenta de la
+ * próxima caja que se abra.
  */
 export async function registerCommissionPayment(negocioId, { barberId, startDate, endDate, method, branchId, actor }) {
   if (!barberId) throw new CashError(400, 'Falta el profesional.', 'BARBER_REQUIRED');
@@ -382,48 +388,86 @@ export async function registerCommissionPayment(negocioId, { barberId, startDate
   if (!isRealPaymentMethod(metodo)) throw new CashError(400, 'Elige cómo pagaste la comisión.', 'METHOD_REQUIRED');
 
   const nRef = negRef(negocioId);
-  const [barberSnap, serviciosSnap] = await Promise.all([
+  const [barberSnap, serviciosSnap, negocioSnap] = await Promise.all([
     nRef.collection('profesionales').doc(barberId).get(),
     nRef.collection('servicios').get(),
+    nRef.get(),
   ]);
   if (!barberSnap.exists) throw new CashError(404, 'Profesional no encontrado.', 'NOT_FOUND');
   const barber = { id: barberSnap.id, ...barberSnap.data() };
   const servicios = serviciosSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const chargeSupplies = negocioSnap.exists && negocioSnap.data()?.businessSettings?.chargeSupplyDeliveries === true;
   const isCash = isCashMethod(metodo);
   const scope = isCash ? await resolveScope(negocioId, { branchId, branchName: branchId ? null : barber.branch }).catch(() => null) : null;
   if (isCash && !scope) throw new CashError(400, 'Elige de qué caja sale el efectivo.', 'SCOPE_REQUIRED');
 
   const citasCol = nRef.collection('citas');
+  const ventasCol = nRef.collection('ventas');
+  const invCol = nRef.collection('movimientosInventario');
   const pagoRef = nRef.collection('commissionPayments').doc();
   const movRef = movCol(negocioId).doc();
 
   return db.runTransaction(async (tx) => {
+    // Todas las lecturas antes de escribir. Igualdad sobre un solo campo
+    // (sellerId / professionalId): no necesitan índice compuesto.
     const citasSnap = await tx.get(citasCol.where('status', '==', 'completed').where('date', '>=', startDate).where('date', '<=', endDate));
+    const ventasSnap = await tx.get(ventasCol.where('sellerId', '==', barberId));
+    const entregasSnap = chargeSupplies ? await tx.get(invCol.where('professionalId', '==', barberId)) : null;
     const estadoSnap = isCash ? await tx.get(estadoRef(negocioId, scope.key)) : null;
 
-    let monto = 0;
+    let servicesAmount = 0;
     const citaIds = [];
     for (const d of citasSnap.docs) {
       const c = { id: d.id, ...d.data() };
       if (c.commissionPaid) continue;
       if (c.professionalId !== barberId && c.barberId !== barberId) continue;
       const { totalAmount } = calculateCommissionForCita(c, barber, servicios);
-      if (totalAmount > 0) { monto += totalAmount; citaIds.push(c.id); }
+      if (totalAmount > 0) { servicesAmount += totalAmount; citaIds.push(c.id); }
     }
-    monto = round2(monto);
-    if (citaIds.length === 0) throw new CashError(409, 'No hay comisiones pendientes en ese periodo.', 'NOTHING_TO_PAY');
+
+    let productsAmount = 0;
+    const ventaIds = [];
+    for (const d of ventasSnap.docs) {
+      const v = d.data();
+      if (!isPayableSale(v, { barberId, startDate, endDate })) continue;
+      productsAmount += Number(v.commissionTotal) || 0;
+      ventaIds.push(d.id);
+    }
+
+    servicesAmount = round2(servicesAmount);
+    productsAmount = round2(productsAmount);
+    const bruto = round2(servicesAmount + productsAmount);
+    if (citaIds.length === 0 && ventaIds.length === 0) throw new CashError(409, 'No hay comisiones pendientes en ese periodo.', 'NOTHING_TO_PAY');
+
+    const entregas = entregasSnap ? entregasSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+    const { deducted, items: deducciones } = planDeductions(pendingCharges(entregas, { barberId, endDate }), bruto);
+    const monto = round2(bruto - deducted);
+    const conSalida = isCash && monto > 0;
 
     const paidAt = nowIso();
-    const sessionId = isCash ? (estadoSnap.exists ? estadoSnap.data().openSessionId || null : null) : null;
+    const sessionId = conSalida ? (estadoSnap.exists ? estadoSnap.data().openSessionId || null : null) : null;
     for (const id of citaIds) tx.update(citasCol.doc(id), { commissionPaid: true, commissionPaymentId: pagoRef.id });
+    for (const id of ventaIds) tx.update(ventasCol.doc(id), { commissionPaid: true, commissionPaymentId: pagoRef.id, commissionPaidAt: paidAt });
+    const byId = new Map(entregas.map((m) => [m.id, m]));
+    for (const ded of deducciones) {
+      const m = byId.get(ded.id);
+      tx.update(invCol.doc(ded.id), {
+        chargeDeducted: round2((Number(m.chargeDeducted) || 0) + ded.amount),
+        chargePaid: ded.paidOff,
+        chargeDeductions: [...(Array.isArray(m.chargeDeductions) ? m.chargeDeductions : []), { paymentId: pagoRef.id, amount: ded.amount, at: paidAt }],
+      });
+    }
     const pago = {
       barberId, barberName: barber.name || '', amount: monto, citaIds, startDate, endDate,
-      method: metodo, isCash, paidAt, createdBy: actorInfo(actor),
-      cashMovementId: isCash ? movRef.id : null, cashScopeKey: isCash ? scope.key : null,
-      cashSessionId: sessionId, cashPendingSession: isCash && !sessionId,
+      method: metodo, isCash: conSalida, paidAt, createdBy: actorInfo(actor),
+      servicesAmount, productsAmount, grossAmount: bruto, ventaIds,
+      deductedAmount: deducted,
+      deductions: deducciones.map((d) => ({ movementId: d.id, productName: d.productName, qty: d.qty, date: d.date, amount: d.amount })),
+      cashMovementId: conSalida ? movRef.id : null, cashScopeKey: conSalida ? scope.key : null,
+      cashSessionId: sessionId, cashPendingSession: conSalida && !sessionId,
     };
     tx.set(pagoRef, pago);
-    if (isCash) {
+    if (conSalida) {
       tx.set(movRef, {
         type: 'salida', source: 'comision', method: metodo, amount: monto,
         reason: `Comisión ${barber.name || ''}`.trim(), scopeKey: scope.key, sessionId,
@@ -431,8 +475,52 @@ export async function registerCommissionPayment(negocioId, { barberId, startDate
         registeredWithoutOpenCash: !sessionId,
       });
     }
-    return { paymentId: pagoRef.id, monto, citaIds, method: metodo, isCash, cashSessionId: sessionId, pendingCashSession: isCash && !sessionId, scopeName: scope?.name || null };
+    return {
+      paymentId: pagoRef.id, monto, citaIds, ventaIds, method: metodo, isCash: conSalida,
+      grossAmount: bruto, servicesAmount, productsAmount, deductedAmount: deducted, deductions: pago.deductions,
+      cashSessionId: sessionId, pendingCashSession: conSalida && !sessionId, scopeName: conSalida ? scope?.name || null : null,
+    };
   });
+}
+
+/**
+ * Lo que ve el profesional de productos en su pestaña Comisiones: sus ventas
+ * con comisión del periodo y los insumos que se le descontarán (solo si el
+ * negocio los cobra). No muestra el historial de entregas ni cuánto le duran.
+ */
+export async function getStaffProductCommissions(negocioId, { barberId, startDate, endDate }) {
+  if (!barberId) throw new CashError(400, 'Falta el profesional.', 'BARBER_REQUIRED');
+  if (!startDate || !endDate) throw new CashError(400, 'Falta el periodo.', 'RANGE_REQUIRED');
+  const nRef = negRef(negocioId);
+  const [negocioSnap, ventasSnap] = await Promise.all([
+    nRef.get(),
+    nRef.collection('ventas').where('sellerId', '==', barberId).get(),
+  ]);
+  const chargeSupplies = negocioSnap.exists && negocioSnap.data()?.businessSettings?.chargeSupplyDeliveries === true;
+  const sales = ventasSnap.docs
+    .map((d) => ({ id: d.id, ...d.data() }))
+    .filter((v) => v.status === 'paid' && Number(v.commissionTotal) > 0 && v.date >= startDate && v.date <= endDate)
+    .map((v) => saleView(v.id, v))
+    .sort((a, b) => String(b.date).localeCompare(String(a.date)));
+
+  let pendingDeductions = [];
+  if (chargeSupplies) {
+    const invSnap = await nRef.collection('movimientosInventario').where('professionalId', '==', barberId).get();
+    const movs = invSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    pendingDeductions = pendingCharges(movs, { barberId, endDate }).map((m) => ({
+      id: m.id, productName: m.productName || '', qty: Math.abs(Number(m.qty) || 0), date: m.date || null, amount: chargeRemaining(m),
+    }));
+  }
+  const round = (list, f) => round2(list.reduce((s, x) => s + (Number(f(x)) || 0), 0));
+  return {
+    chargeSupplies,
+    sales,
+    productsTotal: round(sales, (s) => s.commissionTotal),
+    productsPending: round(sales.filter((s) => !s.paid), (s) => s.commissionTotal),
+    productsPaid: round(sales.filter((s) => s.paid), (s) => s.commissionTotal),
+    pendingDeductions,
+    pendingDeductionsTotal: round(pendingDeductions, (d) => d.amount),
+  };
 }
 
 // ───────────────────── Información de pago de comisiones ─────────────────────
@@ -448,6 +536,11 @@ const pagoView = (id, p) => ({
   startDate: p.startDate || null,
   endDate: p.endDate || null,
   citaIds: Array.isArray(p.citaIds) ? p.citaIds : [],
+  ventaIds: Array.isArray(p.ventaIds) ? p.ventaIds : [],
+  grossAmount: round2(p.grossAmount ?? p.amount),
+  productsAmount: round2(p.productsAmount || 0),
+  deductedAmount: round2(p.deductedAmount || 0),
+  deductions: Array.isArray(p.deductions) ? p.deductions : [],
   createdBy: p.createdBy || null,
   cashPendingSession: !!p.cashPendingSession,
   methodChanges: Array.isArray(p.methodChanges) ? p.methodChanges : [],
@@ -491,7 +584,9 @@ export async function changeCommissionPaymentMethod(negocioId, paymentId, { meth
 
   // Datos que se leen fuera de la transacción (no cambian con el pago).
   let scope = null;
-  if (aEfectivo && !pago0.isCash) {
+  // Un pago en 0 (todo se fue en insumos descontados) no mueve efectivo.
+  const sinMonto = !(round2(pago0.amount) > 0);
+  if (aEfectivo && !pago0.isCash && !sinMonto) {
     const barberSnap = await nRef.collection('profesionales').doc(pago0.barberId).get();
     scope = await resolveScope(negocioId, { branchId, branchName: branchId ? null : barberSnap.data()?.branch || null }).catch(() => null);
     if (!scope) throw new CashError(400, 'Elige de qué caja sale el efectivo.', 'SCOPE_REQUIRED');
@@ -524,7 +619,7 @@ export async function changeCommissionPaymentMethod(negocioId, paymentId, { meth
 
     const at = nowIso();
     const cambio = { at, by: actorInfo(actor), from: pago.method || '', to: metodo, ...(motivo ? { reason: motivo } : {}) };
-    const update = { method: metodo, isCash: aEfectivo, methodChanges: [...(pago.methodChanges || []), cambio] };
+    const update = { method: metodo, isCash: aEfectivo && !sinMonto, methodChanges: [...(pago.methodChanges || []), cambio] };
 
     if (movSnap?.exists && !movSnap.data().voided) {
       // Efectivo -> otro: la salida deja de contar en la caja.

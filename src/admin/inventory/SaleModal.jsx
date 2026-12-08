@@ -8,14 +8,15 @@ import { createSale } from './inventoryApi';
 const emptyRow = () => ({ productId: '', qty: 1, price: '' });
 
 /** Registrar una venta de productos. Descuenta el stock de la sucursal elegida. */
-export default function SaleModal({ negocioId, products = [], branches = [], clients = [], paymentMethods = [], initialBranch = null, uid, onClose, onToast }) {
+export default function SaleModal({ negocioId, products = [], branches = [], clients = [], professionals = [], paymentMethods = [], initialBranch = null, initialProductId = '', uid, onClose, onToast }) {
   const { t } = useBusinessTerms();
   const opts = useMemo(() => branchOptions(branches), [branches]);
   const multi = opts.length > 1;
   const [branchKey, setBranchKey] = useState(initialBranch && opts.some((b) => b.key === initialBranch) ? initialBranch : opts[0].key);
   const [date, setDate] = useState(todayLocal());
   const [clientId, setClientId] = useState('');
-  const [rows, setRows] = useState([emptyRow()]);
+  const [sellerId, setSellerId] = useState('');
+  const [rows, setRows] = useState(() => [{ ...emptyRow(), productId: initialProductId || '' }]);
   const methods = paymentMethods.length ? paymentMethods : ['Efectivo'];
   const [paymentMethod, setPaymentMethod] = useState(methods[0]);
   const [status, setStatus] = useState('paid');
@@ -30,7 +31,12 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
   );
 
   const effectiveRows = rows.map((r) => ({ ...r, price: r.price === '' ? byId[r.productId]?.price : r.price }));
-  const { items, total } = buildSaleItems(effectiveRows, byId);
+  const sortedPros = useMemo(
+    () => [...professionals].filter((p) => p?.id).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })),
+    [professionals],
+  );
+  const seller = sortedPros.find((p) => p.id === sellerId) || null;
+  const { items, total, commissionTotal } = buildSaleItems(effectiveRows, byId, seller?.id || null);
 
   // Unidades pedidas por producto (sumando filas repetidas) vs stock de la sucursal.
   const shortages = items
@@ -50,6 +56,7 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
     try {
       await createSale(negocioId, {
         date, branchKey, clientId: client?.id || null, clientName: client?.name || '',
+        sellerId: seller?.id || null, sellerName: seller?.name || '',
         items, paymentMethod, status, notes,
       }, { branches, uid });
       onToast?.('Venta registrada.');
@@ -74,7 +81,7 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
       )}
     >
       <div className="space-y-5">
-        <div className={`grid grid-cols-1 gap-3 ${multi ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Fecha" required>
             <Input type="date" value={date} max={todayLocal()} onChange={(e) => setDate(e.target.value || todayLocal())} className="nx-num" />
           </Field>
@@ -91,6 +98,14 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
               {sortedClients.map((c) => <option key={c.id} value={c.id}>{c.name}{c.phone ? ` · ${c.phone}` : ''}</option>)}
             </Select>
           </Field>
+          {sortedPros.length > 0 && (
+            <Field label="Vendido por" hint="Opcional. Genera su comisión si el producto la tiene.">
+              <Select value={sellerId} onChange={(e) => setSellerId(e.target.value)}>
+                <option value="">Nadie</option>
+                {sortedPros.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </Select>
+            </Field>
+          )}
         </div>
 
         <div className="space-y-2">
@@ -195,6 +210,12 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
           <span className="text-sm text-nexus-text-secondary">Total</span>
           <span className="nx-num text-xl font-bold text-nexus-text">{money(total)}</span>
         </div>
+        {seller && items.length > 0 && (
+          <p className="text-sm text-nexus-text-secondary">
+            Comisión de {seller.name}: <span className="nx-num font-semibold text-nexus-text">{money(commissionTotal)}</span>
+            {status === 'pending' && commissionTotal > 0 ? ' · cuenta cuando la venta se cobre' : ''}
+          </p>
+        )}
 
         {error && <p role="alert" className="text-sm text-nexus-error-text">{error}</p>}
       </div>
