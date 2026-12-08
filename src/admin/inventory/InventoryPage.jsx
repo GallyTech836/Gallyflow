@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Package, Plus, Search, Pencil, TrendingUp, CheckCircle2, Ban, History,
-  ShoppingCart, UserCheck, ChevronDown, ChevronRight, RefreshCw, Truck, Clock,
+  Plus, Search, Pencil, TrendingUp, CheckCircle2, Ban,
+  ShoppingCart, UserCheck, ChevronDown, ChevronRight, RefreshCw, Truck,
 } from 'lucide-react';
 import {
   Button, IconButton, Input, Select, Badge, EmptyState, ResponsiveTable, LoadingState, Modal, useConfirm,
@@ -55,34 +55,27 @@ const monthLabel = (ym) => {
 };
 
 /** Tarjeta de resumen: título con ícono, acción opcional y cifra principal. */
-function SummaryCard({ icon: Icon, title, value, detail, action, badge }) {
+// Mismo estilo que el Panel general y Finanzas: tarjetas rounded-xl con
+// etiqueta chica, cifra y listas con divisores (sin cuadros dentro de cuadros).
+const CARD = 'min-w-0 rounded-xl border border-nexus-border bg-nexus-surface shadow-sm';
+
+function Kpi({ label, value, detail, tone }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5">
-      <div className="flex h-8 items-center justify-between gap-2">
-        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-nexus-text">
-          <Icon size={16} className="shrink-0 text-nexus-text-secondary" aria-hidden="true" />
-          <span className="truncate">{title}</span>
-        </p>
-        {badge || action}
-      </div>
-      <p className="nx-num truncate text-xl font-bold text-nexus-text sm:text-2xl">{value}</p>
-      {detail && <div className="min-w-0 truncate text-xs text-nexus-text-muted">{detail}</div>}
+    <div className={`${CARD} p-3.5 sm:p-4`}>
+      <p className="text-xs font-medium text-nexus-text-secondary">{label}</p>
+      <p className="nx-num mt-1 truncate text-xl font-bold text-nexus-text sm:text-2xl">{value}</p>
+      {detail && <p className={`mt-1 truncate text-xs ${tone === 'danger' ? 'font-semibold text-nexus-error-text' : 'text-nexus-text-muted'}`}>{detail}</p>}
     </div>
   );
 }
 
-function Panel({ title, icon: Icon, actions, children, className = '' }) {
+function Card({ title, right, children, className = '' }) {
   return (
-    <div className={`flex min-w-0 flex-col rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5 ${className}`}>
-      {(title || actions) && (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          {title && (
-            <h3 className="flex items-center gap-2 text-base font-semibold text-nexus-text">
-              {Icon && <Icon size={16} className="text-nexus-text-secondary" aria-hidden="true" />}
-              {title}
-            </h3>
-          )}
-          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+    <div className={`${CARD} flex flex-col p-4 sm:p-5 ${className}`}>
+      {(title || right) && (
+        <div className="mb-3 flex items-center justify-between gap-3">
+          {title && <h3 className="min-w-0 truncate text-base font-semibold text-nexus-text">{title}</h3>}
+          {right && <div className="shrink-0">{right}</div>}
         </div>
       )}
       {children}
@@ -90,25 +83,23 @@ function Panel({ title, icon: Icon, actions, children, className = '' }) {
   );
 }
 
-/** Acción rápida de una fila de producto (Vender, Entregar, Reabastecer). */
-function QuickChip({ icon: Icon, label, onClick, tone = 'neutral', disabled = false, title }) {
+/** Acción de una fila de producto: ícono con color (el nombre sale al pasar el mouse). */
+function RowAction({ icon: Icon, label, onClick, tone = 'neutral', disabled = false }) {
   const tones = {
-    success: 'border-nexus-success/30 bg-nexus-success-bg text-nexus-success-text',
-    warning: 'border-nexus-warning/30 bg-nexus-warning-bg text-nexus-warning-text',
-    neutral: 'border-nexus-border bg-nexus-surface text-nexus-text-secondary',
+    success: 'text-nexus-success-text hover:bg-nexus-success-bg',
+    warning: 'text-nexus-warning-text hover:bg-nexus-warning-bg',
+    neutral: 'text-nexus-text-secondary hover:bg-nexus-surface-hover hover:text-nexus-text',
   };
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
-      title={title || label}
+      title={label}
       aria-label={label}
-      className={`inline-flex h-8 min-w-8 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
+      className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg transition-colors disabled:cursor-not-allowed disabled:opacity-30 cursor-pointer ${tones[tone]}`}
     >
-      <Icon size={14} aria-hidden="true" />
-      {/* En escritorio la tabla va en media pantalla: solo ícono (el nombre sale al pasar el mouse). */}
-      <span className="lg:hidden min-[1700px]:inline">{label}</span>
+      <Icon size={17} aria-hidden="true" />
     </button>
   );
 }
@@ -357,43 +348,29 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     if (m.type === 'traspaso') return `${m.branchName} → ${m.toBranchName}`;
     return m.reason || (m.saleId ? 'Venta' : '—');
   };
-  const movementChange = (m) => {
+  const movementRow = (m) => {
     const n = Number(m.qty) || 0;
-    const shown = m.type === 'traspaso' ? `${n}` : `${n > 0 ? '+' : ''}${n}`;
-    const tone = m.type === 'traspaso' ? 'neutral' : n < 0 ? 'danger' : 'success';
-    return <Badge tone={tone}><span className="nx-num">{shown}</span></Badge>;
-  };
-  const movementColumns = [
-    {
-      key: 'product',
-      header: 'Movimiento',
-      primary: true,
-      render: (m) => (
-        <span className="block min-w-0">
-          <span className="block truncate font-medium text-nexus-text">{m.productName || '—'}</span>
-          <span className="block truncate text-xs text-nexus-text-muted">
+    const detail = movementDetail(m);
+    return (
+      <div key={m.id} className="flex items-center justify-between gap-3 py-2">
+        <div className="min-w-0">
+          <p className="truncate text-sm text-nexus-text">{m.productName || '—'}</p>
+          <p className="truncate text-xs text-nexus-text-secondary">
             {m.type === 'entrega' ? 'Entrega' : MOVEMENT_LABELS[m.type] || m.type}
-            {movementDetail(m) !== '—' && movementDetail(m) !== 'Venta' ? ` · ${movementDetail(m)}` : ''}
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: 'when',
-      header: 'Fecha',
-      render: (m) => {
-        const [day, time] = fmtTs(m.createdAt).split(' ');
-        return (
-          <span className="nx-num block whitespace-nowrap">
-            <span className="block text-nexus-text-secondary">{day}</span>
-            {time && <span className="block text-xs text-nexus-text-muted">{time}</span>}
-          </span>
-        );
-      },
-    },
-    { key: 'qty', header: 'Cambio', align: 'right', render: movementChange },
-    { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
-  ];
+            {detail !== '—' && detail !== 'Venta' ? ` · ${detail}` : ''}
+            <span className="nx-num"> · {fmtTs(m.createdAt)}</span>
+          </p>
+        </div>
+        <div className="shrink-0 text-right">
+          <p className={`nx-num text-sm font-semibold ${m.type === 'traspaso' ? 'text-nexus-text' : n < 0 ? 'text-nexus-error-text' : 'text-nexus-success-text'}`}>
+            {m.type === 'traspaso' ? n : `${n > 0 ? '+' : ''}${n}`}
+          </p>
+          <p className="nx-num text-xs text-nexus-text-muted">quedó {m.after ?? '—'}</p>
+        </div>
+      </div>
+    );
+  };
+
 
 
 
@@ -427,93 +404,69 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
       )}
 
       {/* ── Resumen ── */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <SummaryCard
-          icon={Package}
-          title="Stock total"
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <Kpi
+          label="Stock total"
           value={`${kpis.units} uds.`}
-          badge={(kpis.low + kpis.out) > 0 && (
-            <button type="button" onClick={() => setStatusFilter((s) => (s === 'low' ? 'all' : 'low'))} className="shrink-0 cursor-pointer">
-              <Badge tone="danger">{kpis.low + kpis.out} bajo stock</Badge>
-            </button>
-          )}
-          detail={<span className="nx-num">{kpis.count} {kpis.count === 1 ? 'producto' : 'productos'} · {money(kpis.value)}</span>}
+          detail={(kpis.low + kpis.out) > 0 ? `${kpis.low + kpis.out} con bajo stock` : `${kpis.count} ${kpis.count === 1 ? 'producto' : 'productos'} · ${money(kpis.value)}`}
+          tone={(kpis.low + kpis.out) > 0 ? 'danger' : undefined}
         />
-        <SummaryCard
-          icon={ShoppingCart}
-          title="Ventas de hoy"
-          value={money(summary.todayIncome)}
-          detail={isCurrentMonth ? `${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}` : 'Del mes actual'}
-        />
-        <SummaryCard
-          icon={Truck}
-          title="Entregas del mes"
-          value={`${monthDeliveries.length} ${monthDeliveries.length === 1 ? 'entrega' : 'entregas'}`}
-          detail={topReceiver ? `Más a ${topReceiver.name}` : null}
-        />
-        <SummaryCard
-          icon={Clock}
-          title="Movimientos de hoy"
-          value={`${todayMovements}`}
-          detail={chargeEnabled && pendingCharges > 0 ? <span className="nx-num">Insumos por descontar: {money(pendingCharges)}</span> : null}
+        <Kpi label="Ventas de hoy" value={money(summary.todayIncome)} detail={isCurrentMonth ? `${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}` : 'Del mes actual'} />
+        <Kpi label="Entregas del mes" value={monthDeliveries.length} detail={topReceiver ? `Más a ${topReceiver.name}` : 'Sin entregas'} />
+        <Kpi
+          label="Movimientos de hoy"
+          value={todayMovements}
+          detail={chargeEnabled && pendingCharges > 0 ? `Insumos por descontar: ${money(pendingCharges)}` : 'Ventas, entregas y ajustes'}
         />
       </div>
 
-      {/* Filas alineadas: Resumen | Entregas y Productos | Movimientos (mismo alto por fila). */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
-        <Panel
-          className="h-full xl:col-span-3"
-          title="Resumen de ventas del mes"
-          icon={TrendingUp}
-          actions={<Input type="month" aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value || currentMonth())} className="nx-num h-9 w-40" />}
+      <div className="grid grid-cols-1 gap-3 sm:gap-4 lg:grid-cols-5">
+        {/* Ventas del mes */}
+        <Card
+          className="lg:col-span-3"
+          title="Ventas del mes"
+          right={<div className="w-40"><Input type="month" aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value || currentMonth())} className="nx-num h-9" /></div>}
         >
-          <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex gap-6">
-              <div className="border-l-4 border-nexus-success pl-3">
-                <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.income)}</p>
-                <p className="text-xs text-nexus-text-secondary">Cobrado</p>
-              </div>
-              <div className="border-l border-nexus-border pl-6">
-                <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.pending)}</p>
-                <p className="text-xs text-nexus-text-secondary">Por cobrar</p>
-              </div>
+          <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
+            <div>
+              <p className="text-xs font-medium text-nexus-text-secondary">Cobrado</p>
+              <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.income)}</p>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              <Button variant="secondary" icon={History} onClick={() => setSalesListOpen(true)}>
-                Ver ventas{summary.count ? ` (${summary.count})` : ''}
-              </Button>
+            <div>
+              <p className="text-xs font-medium text-nexus-text-secondary">Por cobrar</p>
+              <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.pending)}</p>
             </div>
           </div>
-          {/* Últimas ventas del mes: llenan el alto que iguala a Entregas. */}
-          {recentSales.length > 0 && (
-            <ul className="mt-4 divide-y divide-nexus-border border-t border-nexus-border">
+          {recentSales.length > 0 ? (
+            <div className="mt-3 divide-y divide-nexus-border">
               {recentSales.map((v) => (
-                <li key={v.id} className="flex items-center justify-between gap-3 py-2 text-sm">
-                  <span className="min-w-0 truncate text-nexus-text">
-                    {(v.items || []).map((it) => `${it.name} ×${it.qty}`).join(', ')}
-                    {v.sellerName && <span className="text-nexus-text-muted"> · {v.sellerName}</span>}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-2">
-                    <span className="nx-num text-xs text-nexus-text-muted">{fmtDate(v.date)}</span>
-                    <span className="nx-num font-semibold text-nexus-text">{money(v.total)}</span>
-                    {v.status === 'pending' && <Badge tone="warning">Por cobrar</Badge>}
-                  </span>
-                </li>
+                <div key={v.id} className="flex items-center justify-between gap-3 py-2">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm text-nexus-text">{(v.items || []).map((it) => `${it.name} ×${it.qty}`).join(', ')}</p>
+                    <p className="truncate text-xs text-nexus-text-secondary">{fmtDate(v.date)}{v.sellerName ? ` · ${v.sellerName}` : ''}{v.status === 'pending' ? ' · por cobrar' : ''}</p>
+                  </div>
+                  <span className="nx-num shrink-0 text-sm font-semibold text-nexus-text">{money(v.total)}</span>
+                </div>
               ))}
-            </ul>
+            </div>
+          ) : (
+            <p className="mt-3 text-sm text-nexus-text-secondary">Sin ventas en este mes.</p>
           )}
-        </Panel>
-        <Panel
-          className="h-full xl:col-span-2"
-          title={`Entregas a ${prosLabel.toLowerCase()}`}
-        >
-          <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-nexus-border bg-nexus-background px-3 py-2.5">
-            <p className="min-w-0 text-sm font-medium text-nexus-text" title="Se descuenta de sus comisiones al pagarlas.">Cobrar insumos al {proLabel}</p>
+          {summary.count > 0 && (
+            <Button variant="secondary" size="sm" className="mt-3 self-start" onClick={() => setSalesListOpen(true)}>Ver ventas ({summary.count})</Button>
+          )}
+        </Card>
+
+        {/* Entregas */}
+        <Card className="lg:col-span-2" title={`Entregas a ${prosLabel.toLowerCase()}`}>
+          <div className="flex items-center justify-between gap-3 border-b border-nexus-border pb-3">
+            <span className="text-sm text-nexus-text">Cobrar insumos al {proLabel}</span>
             <button
               type="button"
               role="switch"
               aria-checked={chargeEnabled}
               aria-label="Cobrar insumos entregados"
+              title="Se descuenta de sus comisiones al pagarlas."
               disabled={savingCharge}
               onClick={toggleCharge}
               className={`relative h-6 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full transition-colors disabled:opacity-60 ${chargeEnabled ? 'bg-nexus-primary' : 'bg-nexus-border'}`}
@@ -521,142 +474,108 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${chargeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
             </button>
           </div>
-
           {loadingDeliveries ? <LoadingState /> : durationRows.length === 0 ? (
-            <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${proLabel} y Nexus calcula cuánto le dura.`} action={canDeliver && <Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })}>Entregar</Button>} />
+            <div className="py-4">
+              <p className="text-sm text-nexus-text-secondary">Sin entregas todavía.</p>
+              {canDeliver && <Button size="sm" variant="secondary" icon={Plus} className="mt-2" onClick={() => setDeliveryModal({ productId: '' })}>Entregar</Button>}
+            </div>
           ) : (
-            <ul className="space-y-2">
+            <div className="divide-y divide-nexus-border">
               {durationRows.slice(0, RECENT_DURATIONS).map((r) => (
-                <li key={r.id}>
-                  <button
-                    type="button"
-                    onClick={() => setDeliveriesList({ proId: r.proId, productId: r.productId })}
-                    className="flex w-full items-center justify-between gap-3 rounded-xl border border-nexus-border px-3 py-2.5 text-left text-sm hover:bg-nexus-surface-hover cursor-pointer"
-                  >
-                    <span className="min-w-0 truncate">
-                      <span className="font-semibold text-nexus-text">{r.proName}</span>
-                      <span className="text-nexus-text-secondary"> · {r.productName}</span>
-                    </span>
-                    <span className="flex shrink-0 items-center gap-2 text-xs text-nexus-text-muted">
-                      <span className="nx-num">{r.avg !== null ? `≈ ${fmtDays(r.avg)}` : fmtDate(r.stats?.lastDate)}</span>
-                      <ChevronRight size={16} aria-hidden="true" />
-                    </span>
-                  </button>
-                </li>
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => setDeliveriesList({ proId: r.proId, productId: r.productId })}
+                  className="flex w-full items-center justify-between gap-3 py-2 text-left hover:opacity-80 cursor-pointer"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm text-nexus-text">{r.proName}</span>
+                    <span className="block truncate text-xs text-nexus-text-secondary">{r.productName} · última {fmtDate(r.stats?.lastDate)}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-1 text-sm text-nexus-text-secondary">
+                    <span className="nx-num">{r.avg !== null ? `≈ ${fmtDays(r.avg)}` : '—'}</span>
+                    <ChevronRight size={16} aria-hidden="true" />
+                  </span>
+                </button>
               ))}
-            </ul>
+            </div>
           )}
           {deliveries.length > 0 && (
-            <button type="button" onClick={() => setDeliveriesList({})} className="mt-3 self-start text-sm font-medium text-nexus-text-secondary hover:text-nexus-text hover:underline cursor-pointer">
-              Ver todas las entregas
-            </button>
+            <Button variant="secondary" size="sm" className="mt-3 self-start" onClick={() => setDeliveriesList({})}>Ver todas</Button>
           )}
-        </Panel>
-        <Panel
-          className="h-full xl:col-span-3"
-          title="Productos"
-        >
-          <div className="mb-3 flex flex-col gap-2 sm:flex-row">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-nexus-text-muted" aria-hidden="true" />
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar producto o SKU…" className="pl-9" aria-label="Buscar producto" />
-            </div>
-            <Select aria-label="Categoría" value={category} onChange={(e) => setCategory(e.target.value)} className="sm:w-48">
+        </Card>
+
+        {/* Productos */}
+        <Card
+          className="lg:col-span-3"
+          title={`Productos${products.length ? ` (${products.length})` : ''}`}
+          right={categories.length > 1 && (
+            <div className="w-44"><Select aria-label="Categoría" value={category} onChange={(e) => setCategory(e.target.value)} className="h-9">
               <option value="all">Todas las categorías</option>
               {categories.map((c) => <option key={c} value={c}>{c}</option>)}
-            </Select>
-          </div>
+            </Select></div>
+          )}
+        >
+          {products.length > 5 && (
+            <div className="relative mb-2">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-nexus-text-muted" aria-hidden="true" />
+              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar producto…" className="h-9 pl-9" aria-label="Buscar producto" />
+            </div>
+          )}
           {statusFilter !== 'all' && (
-            <button type="button" onClick={() => setStatusFilter('all')} className="mb-3 text-xs font-medium text-nexus-primary hover:underline cursor-pointer">
-              Mostrando solo bajo stock · ver todos
+            <button type="button" onClick={() => setStatusFilter('all')} className="mb-2 self-start text-xs font-medium text-nexus-text-secondary hover:underline cursor-pointer">
+              Solo bajo stock · ver todos
             </button>
           )}
-
-          {loadingProducts ? <LoadingState /> : (
-            <ResponsiveTable
-              rows={filteredProducts}
-              rowKey={(p) => p.id}
-              breakpoint="lg"
-              mobileActions="bottom"
-              desktopScrollClassName={LIST_SCROLL}
-              empty={(
-                <div className="rounded-xl border border-nexus-border">
-                  <EmptyState
-                    icon={Package}
-                    title={products.length ? 'Ningún producto coincide con el filtro' : 'Aún no hay productos'}
-                    description={products.length ? 'Prueba con otra búsqueda o categoría.' : 'Registra tus productos para controlar el stock y vender.'}
-                    action={!products.length && <Button icon={Plus} onClick={() => setProductModal({ product: null })}>Nuevo producto</Button>}
-                  />
-                </div>
-              )}
-              columns={[
-                {
-                  key: 'name',
-                  header: 'Producto',
-                  primary: true,
-                  render: (p) => (
-                    <span className="flex min-w-0 items-center gap-3">
-                      {p.image ? (
-                        <img src={cloudinaryThumb(p.image, 120)} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-nexus-border bg-nexus-background object-cover" loading="lazy" />
-                      ) : (
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-nexus-border bg-nexus-background text-nexus-text-muted"><Package size={18} aria-hidden="true" /></span>
-                      )}
-                      <span className="min-w-0">
-                        <span className="block truncate font-semibold text-nexus-text">{p.name}</span>
-                        <span className="block truncate text-xs text-nexus-text-muted">{p.type === 'insumo' ? 'Insumo' : p.category}</span>
-                      </span>
-                    </span>
-                  ),
-                },
-                {
-                  key: 'stock',
-                  header: 'Stock',
-                  render: (p) => {
-                    const st = stockStatus(p, scope, branches);
-                    return (
-                      <span className="block whitespace-nowrap">
-                        <span className="nx-num font-semibold text-nexus-text">{stockOf(p, scope, branches)} uds</span>
-                        {st !== 'ok' && <span className={`block text-xs ${st === 'out' ? 'text-nexus-error-text' : 'text-nexus-warning-text'}`}>{STOCK_STATUS[st].label}</span>}
-                        {multi && scope === 'all' && (
-                          <span className="block text-xs text-nexus-text-muted nx-num">{opts.map((b) => `${b.name}: ${stockOf(p, b.key, branches)}`).join(' · ')}</span>
-                        )}
-                      </span>
-                    );
-                  },
-                },
-                { key: 'price', header: 'Precio', align: 'right', render: (p) => <span className="nx-num whitespace-nowrap">{p.type === 'insumo' ? '—' : money(p.price)}</span> },
-              ]}
-              actions={(p) => {
+          {loadingProducts ? <LoadingState /> : filteredProducts.length === 0 ? (
+            <div className="py-4">
+              <p className="text-sm text-nexus-text-secondary">{products.length ? 'Ningún producto coincide.' : 'Aún no hay productos.'}</p>
+              {!products.length && <Button size="sm" variant="secondary" icon={Plus} className="mt-2" onClick={() => setProductModal({ product: null })}>Nuevo producto</Button>}
+            </div>
+          ) : (
+            <div className={`divide-y divide-nexus-border ${LIST_SCROLL}`}>
+              {filteredProducts.map((p) => {
+                const st = stockStatus(p, scope, branches);
                 const have = stockOf(p, scope === 'all' ? 'all' : scope, branches);
                 return (
-                  <span className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
-                    {isSellable(p) && <QuickChip icon={ShoppingCart} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
-                    {activePros.length > 0 && <QuickChip icon={Truck} label="Entregar" tone="warning" disabled={have <= 0} onClick={() => setDeliveryModal({ productId: p.id })} />}
-                    <QuickChip icon={RefreshCw} label="Reabastecer" tone="neutral" title="Reabastecer (entrada, salida, conteo o traspaso)" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
-                    <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
-                  </span>
+                  <div key={p.id} className="flex items-center gap-3 py-2">
+                    {p.image && <img src={cloudinaryThumb(p.image, 80)} alt="" className="h-9 w-9 shrink-0 rounded-lg object-cover" loading="lazy" />}
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm text-nexus-text">{p.name}</p>
+                      <p className="nx-num truncate text-xs text-nexus-text-secondary">
+                        <span className={st === 'ok' ? '' : st === 'out' ? 'font-semibold text-nexus-error-text' : 'font-semibold text-nexus-warning-text'}>
+                          {have} uds{st !== 'ok' ? ` · ${STOCK_STATUS[st].label.toLowerCase()}` : ''}
+                        </span>
+                        {p.type !== 'insumo' && ` · ${money(p.price)}`}
+                        {multi && scope === 'all' && ` · ${opts.map((b) => `${b.name}: ${stockOf(p, b.key, branches)}`).join(', ')}`}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center">
+                      {isSellable(p) && <RowAction icon={ShoppingCart} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
+                      {activePros.length > 0 && <RowAction icon={Truck} label="Entregar" tone="warning" disabled={have <= 0} onClick={() => setDeliveryModal({ productId: p.id })} />}
+                      <RowAction icon={RefreshCw} label="Reabastecer o ajustar stock" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
+                      <RowAction icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
+                    </div>
+                  </div>
                 );
-              }}
-            />
+              })}
+            </div>
           )}
-        </Panel>
-        <Panel className="h-full xl:col-span-2" title="Movimientos recientes" icon={History}>
-          {loadingMov ? <LoadingState /> : (
-            <ResponsiveTable
-              rows={visibleMovements.slice(0, RECENT_MOVEMENTS)}
-              rowKey={(m) => m.id}
-              breakpoint="lg"
-              desktopScrollClassName={LIST_SCROLL}
-              empty={<EmptyState icon={History} title="Sin movimientos todavía" description="Aquí aparecen ventas, entregas, compras, entradas y salidas." />}
-              columns={movementColumns}
-            />
+        </Card>
+
+        {/* Movimientos */}
+        <Card className="lg:col-span-2" title="Movimientos recientes">
+          {loadingMov ? <LoadingState /> : visibleMovements.length === 0 ? (
+            <p className="py-4 text-sm text-nexus-text-secondary">Sin movimientos todavía.</p>
+          ) : (
+            <div className={`divide-y divide-nexus-border ${LIST_SCROLL}`}>
+              {visibleMovements.slice(0, RECENT_MOVEMENTS).map(movementRow)}
+            </div>
           )}
           {visibleMovements.length > RECENT_MOVEMENTS && (
-            <button type="button" onClick={() => setMovementsOpen(true)} className="mt-3 self-start text-sm font-medium text-nexus-text-secondary hover:text-nexus-text hover:underline cursor-pointer">
-              Ver todos los movimientos
-            </button>
+            <Button variant="secondary" size="sm" className="mt-3 self-start" onClick={() => setMovementsOpen(true)}>Ver todos</Button>
           )}
-        </Panel>
+        </Card>
       </div>
 
       {/* ───────────── Listados completos ───────────── */}
@@ -750,7 +669,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
 
       {movementsOpen && (
         <Modal onClose={() => setMovementsOpen(false)} size="xl" title="Movimientos" description="Los últimos 100 movimientos de stock.">
-          <ResponsiveTable rows={visibleMovements} rowKey={(m) => m.id} breakpoint="lg" columns={movementColumns} />
+          <div className="divide-y divide-nexus-border">{visibleMovements.map(movementRow)}</div>
         </Modal>
       )}
 
