@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  Package, Plus, Search, Pencil, Trash2, SlidersHorizontal, TrendingUp, CheckCircle2, Ban, History,
+  Package, Plus, Search, Pencil, TrendingUp, CheckCircle2, Ban, History,
   ShoppingCart, UserCheck, ChevronDown, ChevronRight, RefreshCw, Truck, Clock,
 } from 'lucide-react';
 import {
@@ -12,8 +12,8 @@ import { useBusinessSettings } from '../../shared/businessSettings/useBusinessSe
 import { saveBusinessSettings } from '../../shared/businessSettings/businessSettingsService';
 import { cloudinaryThumb } from '../../shared/cloudinary/uploadImage';
 import {
-  branchOptions, stockOf, stockStatus, STOCK_STATUS, SALE_STATUS, MOVEMENT_LABELS, PRODUCT_TYPES,
-  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, toInt, todayLocal, isSellable,
+  branchOptions, stockOf, stockStatus, STOCK_STATUS, SALE_STATUS, MOVEMENT_LABELS,
+  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, todayLocal, isSellable,
 } from './inventoryModel';
 import { deleteProduct, markSalePaid, voidSale, waiveDeliveryCharge } from './inventoryApi';
 import { useProducts, useSales, useMovements, useDeliveries } from './useInventory';
@@ -31,6 +31,7 @@ import DeliveryModal from './DeliveryModal';
 
 const RECENT_MOVEMENTS = 6;
 const RECENT_DURATIONS = 5;
+const CARD_BTN = 'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-nexus-border bg-nexus-surface px-2.5 text-xs font-semibold text-nexus-text hover:bg-nexus-surface-hover disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer';
 
 const fmtDate = (ymd) => {
   const [y, m, d] = String(ymd || '').split('-');
@@ -39,7 +40,7 @@ const fmtDate = (ymd) => {
 const fmtTs = (ts) => {
   const d = ts?.toDate ? ts.toDate() : null;
   if (!d) return '—';
-  return d.toLocaleString('es-BO', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return `${d.getDate()}/${d.getMonth() + 1} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 };
 const tsDay = (ts) => {
   const d = ts?.toDate ? ts.toDate() : null;
@@ -56,7 +57,7 @@ const monthLabel = (ym) => {
 function SummaryCard({ icon: Icon, title, value, detail, action, badge }) {
   return (
     <div className="flex min-w-0 flex-col gap-2 rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5">
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex h-8 items-center justify-between gap-2">
         <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-nexus-text">
           <Icon size={16} className="shrink-0 text-nexus-text-secondary" aria-hidden="true" />
           <span className="truncate">{title}</span>
@@ -64,18 +65,13 @@ function SummaryCard({ icon: Icon, title, value, detail, action, badge }) {
         {badge || action}
       </div>
       <p className="nx-num truncate text-xl font-bold text-nexus-text sm:text-2xl">{value}</p>
-      {detail && <div className="min-w-0 text-xs text-nexus-text-muted">{detail}</div>}
+      {detail && <div className="min-w-0 truncate text-xs text-nexus-text-muted">{detail}</div>}
     </div>
   );
 }
 
-function Section({ title, children }) {
-  return (
-    <section className="min-w-0 space-y-3">
-      <h2 className="text-lg font-bold text-nexus-text">{title}</h2>
-      {children}
-    </section>
-  );
+function Section({ children, className = '' }) {
+  return <section className={`min-w-0 space-y-4 ${className}`}>{children}</section>;
 }
 
 function Panel({ title, icon: Icon, actions, children, className = '' }) {
@@ -110,9 +106,9 @@ function QuickChip({ icon: Icon, label, onClick, tone = 'neutral', disabled = fa
       onClick={onClick}
       disabled={disabled}
       title={title || label}
-      className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
+      className={`inline-flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-full border px-2 text-[11px] font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
     >
-      <Icon size={13} aria-hidden="true" />
+      <Icon size={12} aria-hidden="true" />
       {label}
     </button>
   );
@@ -217,10 +213,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
       return (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q);
     });
   }, [products, search, category, statusFilter, scope, branches]);
-  const lowList = useMemo(
-    () => products.filter((p) => stockStatus(p, scope, branches) !== 'ok').slice(0, 2),
-    [products, scope, branches],
-  );
 
   // ── Ventas ──
   const visibleSales = useMemo(() => (scope === 'all' ? sales : sales.filter((s) => s.branchKey === scope)), [sales, scope]);
@@ -280,12 +272,14 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
       subject: p.name,
       message: total > 0 ? `Todavía tiene ${total} unidades en stock. Las ventas registradas no se borran.` : 'Las ventas registradas no se borran.',
     });
-    if (!ok) return;
+    if (!ok) return false;
     try {
       await deleteProduct(negocioId, p.id);
       onToast?.('Producto eliminado.');
+      return true;
     } catch (err) {
       onToast?.(`No se pudo eliminar: ${err.message}`, 'error');
+      return false;
     }
   };
 
@@ -344,7 +338,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     }
   };
 
-  const typeLabel = (v) => PRODUCT_TYPES.find((x) => x.value === v)?.label || 'Para venta';
   const canDeliver = products.length > 0 && activePros.length > 0;
 
   const chargeBadge = (d) => {
@@ -371,13 +364,22 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     return <Badge tone={tone}><span className="nx-num">{shown}</span></Badge>;
   };
   const movementColumns = [
-    { key: 'when', header: 'Fecha', primary: true, render: (m) => <span className="nx-num font-semibold text-nexus-text">{fmtTs(m.createdAt)}</span> },
-    { key: 'product', header: 'Producto', render: (m) => <span className="text-nexus-text">{m.productName || '—'}</span> },
-    { key: 'type', header: 'Tipo', render: (m) => <span className="text-nexus-text-secondary">{MOVEMENT_LABELS[m.type] || m.type}</span> },
+    { key: 'when', header: 'Fecha', render: (m) => <span className="nx-num whitespace-nowrap text-nexus-text-secondary">{fmtTs(m.createdAt)}</span> },
+    { key: 'product', header: 'Producto', primary: true, render: (m) => <span className="font-medium text-nexus-text">{m.productName || '—'}</span> },
+    {
+      key: 'type',
+      header: 'Tipo',
+      render: (m) => (
+        <span className="block min-w-0">
+          <span className="block whitespace-nowrap text-nexus-text">{m.type === 'entrega' ? 'Entrega' : MOVEMENT_LABELS[m.type] || m.type}</span>
+          {movementDetail(m) !== '—' && movementDetail(m) !== 'Venta' && <span className="block truncate text-xs text-nexus-text-muted">{movementDetail(m)}</span>}
+        </span>
+      ),
+    },
     { key: 'qty', header: 'Cambio', align: 'right', render: movementChange },
     { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
-    { key: 'detail', header: 'Detalle', render: (m) => <span className="text-nexus-text-secondary">{movementDetail(m)}</span> },
   ];
+
 
   const headerActions = (
     <>
@@ -399,18 +401,14 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     <div className="space-y-6 animate-fadeIn">
       {headerSlot && createPortal(headerActions, headerSlot)}
 
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight text-nexus-text">Panel de control</h1>
-          <p className="text-sm text-nexus-text-secondary">Inventario, ventas y entregas a {prosLabel.toLowerCase()}</p>
-        </div>
-        {multi && (
+      {multi && (
+        <div className="flex justify-end">
           <Select aria-label="Sucursal" value={scope} onChange={(e) => setBranchKey(e.target.value)} className="sm:w-56">
             <option value="all">Todas las sucursales</option>
             {opts.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
           </Select>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* ── Resumen ── */}
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -423,43 +421,35 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               <Badge tone="danger">{kpis.low + kpis.out} bajo stock</Badge>
             </button>
           )}
-          detail={lowList.length > 0 ? (
-            <span className="flex flex-wrap items-center gap-1.5">
-              {lowList.map((p) => {
-                const st = STOCK_STATUS[stockStatus(p, scope, branches)];
-                return <span key={p.id} className="inline-flex items-center gap-1.5">{p.name} <Badge tone={st.tone}>{st.label}</Badge></span>;
-              })}
-              <span className="nx-num">· {money(kpis.value)}</span>
-            </span>
-          ) : <span className="nx-num">Valor a precio de venta: {money(kpis.value)}</span>}
+          detail={<span className="nx-num">{money(kpis.value)} en stock</span>}
         />
         <SummaryCard
           icon={ShoppingCart}
           title="Ventas de hoy"
           value={`${money(summary.todayIncome)} · ${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}`}
-          action={<Button size="sm" variant="secondary" icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Vender</Button>}
-          detail={!isCurrentMonth ? 'Cambia al mes actual en el resumen para ver hoy.' : null}
+          action={<button type="button" onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)} className={CARD_BTN}><Plus size={14} aria-hidden="true" />Vender</button>}
+          detail={!isCurrentMonth ? 'Del mes actual' : null}
         />
         <SummaryCard
           icon={Truck}
-          title={`Entregas a ${prosLabel.toLowerCase()}`}
-          value={topReceiver ? `${monthDeliveries.length} ${monthDeliveries.length === 1 ? 'entrega' : 'entregas'} · ${topReceiver.name}` : `${monthDeliveries.length} entregas`}
-          action={<Button size="sm" variant="secondary" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
-          detail={chargeEnabled && pendingCharges > 0 ? <span className="nx-num">Por descontar de comisiones: {money(pendingCharges)}</span> : 'En este mes'}
+          title="Entregas del mes"
+          value={`${monthDeliveries.length} ${monthDeliveries.length === 1 ? 'entrega' : 'entregas'}`}
+          action={<button type="button" onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver} className={CARD_BTN}><Plus size={14} aria-hidden="true" />Entregar</button>}
+          detail={topReceiver ? `Más a ${topReceiver.name}` : null}
         />
         <SummaryCard
           icon={Clock}
-          title="Últimos movimientos"
-          value={`${todayMovements} ${todayMovements === 1 ? 'registrado' : 'registrados'} hoy`}
-          detail={visibleMovements[0] ? `Último: ${MOVEMENT_LABELS[visibleMovements[0].type] || visibleMovements[0].type} · ${fmtTs(visibleMovements[0].createdAt)}` : 'Sin movimientos todavía'}
+          title="Movimientos de hoy"
+          value={`${todayMovements}`}
+          detail={chargeEnabled && pendingCharges > 0 ? <span className="nx-num">Insumos por descontar: {money(pendingCharges)}</span> : null}
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
         {/* ───────────── Columna izquierda ───────────── */}
-        <Section title="Inventario y ventas rápidas">
+        <Section className="xl:col-span-3">
           <Panel
-            title="Productos y ventas rápidas"
+            title="Productos"
             actions={(
               <>
                 <Button size="sm" icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Nueva venta</Button>
@@ -513,9 +503,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                         )}
                         <span className="min-w-0">
                           <span className="block truncate font-semibold text-nexus-text">{p.name}</span>
-                          <span className="block truncate text-xs text-nexus-text-muted">
-                            {[p.category, p.sku].filter(Boolean).join(' · ')}{p.type && p.type !== 'venta' ? ` · ${typeLabel(p.type)}` : ''}
-                          </span>
+                          <span className="block truncate text-xs text-nexus-text-muted">{p.type === 'insumo' ? 'Insumo' : p.category}</span>
                         </span>
                       </span>
                     ),
@@ -526,7 +514,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                     render: (p) => {
                       const st = stockStatus(p, scope, branches);
                       return (
-                        <span className="block">
+                        <span className="block whitespace-nowrap">
                           <span className="nx-num font-semibold text-nexus-text">{stockOf(p, scope, branches)} uds</span>
                           {st !== 'ok' && <span className={`block text-xs ${st === 'out' ? 'text-nexus-error-text' : 'text-nexus-warning-text'}`}>{STOCK_STATUS[st].label}</span>}
                           {multi && scope === 'all' && (
@@ -536,19 +524,16 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                       );
                     },
                   },
-                  { key: 'price', header: 'Precio', align: 'right', render: (p) => <span className="nx-num">{p.type === 'insumo' ? '—' : money(p.price)}</span> },
-                  { key: 'value', header: 'Valor total', align: 'right', render: (p) => <span className="nx-num">{p.type === 'insumo' ? '—' : money(stockOf(p, scope, branches) * (Number(p.price) || 0))}</span> },
+                  { key: 'price', header: 'Precio', align: 'right', render: (p) => <span className="nx-num whitespace-nowrap">{p.type === 'insumo' ? '—' : money(p.price)}</span> },
                 ]}
                 actions={(p) => {
                   const have = stockOf(p, scope === 'all' ? 'all' : scope, branches);
                   return (
-                    <span className="flex flex-wrap items-center justify-end gap-1.5">
+                    <span className="flex flex-wrap items-center justify-end gap-1.5 lg:flex-nowrap">
                       {isSellable(p) && <QuickChip icon={CheckCircle2} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
                       {activePros.length > 0 && <QuickChip icon={Truck} label="Entregar" tone="warning" disabled={have <= 0} onClick={() => setDeliveryModal({ productId: p.id })} />}
-                      <QuickChip icon={RefreshCw} label="Reabastecer" tone="warning" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
-                      <IconButton icon={SlidersHorizontal} label={`Ajustar stock de ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'salida' })} />
+                      <QuickChip icon={RefreshCw} label="Reabastecer" tone="neutral" title="Entrada, salida, conteo o traspaso" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
                       <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
-                      <IconButton icon={Trash2} tone="danger" label={`Eliminar ${p.name}`} onClick={() => handleDelete(p)} />
                     </span>
                   );
                 }}
@@ -583,18 +568,13 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         </Section>
 
         {/* ───────────── Columna derecha ───────────── */}
-        <Section title="Entregas y movimientos recientes">
+        <Section className="xl:col-span-2">
           <Panel
             title={`Entregas a ${prosLabel.toLowerCase()}`}
             actions={<Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
           >
             <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-nexus-border bg-nexus-background px-3 py-2.5">
-              <div className="min-w-0">
-                <p className="text-sm font-medium text-nexus-text">Cobrar insumos al {proLabel}</p>
-                <p className="text-xs text-nexus-text-muted">
-                  {chargeEnabled ? 'Se descuenta de sus comisiones al pagarlas.' : 'Las entregas son solo de control.'}
-                </p>
-              </div>
+              <p className="min-w-0 text-sm font-medium text-nexus-text" title="Se descuenta de sus comisiones al pagarlas.">Cobrar insumos al {proLabel}</p>
               <button
                 type="button"
                 role="switch"
@@ -619,21 +599,21 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                       onClick={() => setDeliveriesList({ proId: r.proId, productId: r.productId })}
                       className="flex w-full items-center justify-between gap-3 rounded-xl border border-nexus-border px-3 py-2.5 text-left text-sm hover:bg-nexus-surface-hover cursor-pointer"
                     >
-                      <span className="min-w-0 text-nexus-text-secondary">
+                      <span className="min-w-0 truncate">
                         <span className="font-semibold text-nexus-text">{r.proName}</span>
-                        {' · '}{r.productName}
-                        {' · '}<span className="nx-num">{toInt(r.stats?.deliveries)} {toInt(r.stats?.deliveries) === 1 ? 'entrega' : 'entregas'}</span>
-                        {' · '}Última: <span className="nx-num">{fmtDate(r.stats?.lastDate)}</span>
-                        {r.avg !== null && <> <span className="nx-num">(dura ≈ {fmtDays(r.avg)})</span></>}
+                        <span className="text-nexus-text-secondary"> · {r.productName}</span>
                       </span>
-                      <ChevronRight size={16} className="shrink-0 text-nexus-text-muted" aria-hidden="true" />
+                      <span className="flex shrink-0 items-center gap-2 text-xs text-nexus-text-muted">
+                        <span className="nx-num">{r.avg !== null ? `≈ ${fmtDays(r.avg)}` : fmtDate(r.stats?.lastDate)}</span>
+                        <ChevronRight size={16} aria-hidden="true" />
+                      </span>
                     </button>
                   </li>
                 ))}
               </ul>
             )}
             {deliveries.length > 0 && (
-              <button type="button" onClick={() => setDeliveriesList({})} className="mt-3 text-sm font-medium text-nexus-primary hover:underline cursor-pointer">
+              <button type="button" onClick={() => setDeliveriesList({})} className="mt-3 text-sm font-medium text-nexus-text-secondary hover:text-nexus-text hover:underline cursor-pointer">
                 Ver todas las entregas
               </button>
             )}
@@ -650,7 +630,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               />
             )}
             {visibleMovements.length > RECENT_MOVEMENTS && (
-              <button type="button" onClick={() => setMovementsOpen(true)} className="mt-3 text-sm font-medium text-nexus-primary hover:underline cursor-pointer">
+              <button type="button" onClick={() => setMovementsOpen(true)} className="mt-3 text-sm font-medium text-nexus-text-secondary hover:text-nexus-text hover:underline cursor-pointer">
                 Ver todos los movimientos
               </button>
             )}
@@ -762,6 +742,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           professionals={activePros}
           branches={branches}
           uid={uid}
+          onDelete={productModal.product ? async () => { if (await handleDelete(productModal.product)) setProductModal(null); } : null}
           onClose={() => setProductModal(null)}
           onToast={onToast}
         />

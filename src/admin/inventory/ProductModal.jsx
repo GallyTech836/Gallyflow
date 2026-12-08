@@ -7,7 +7,7 @@ const EMPTY_COMMISSION = { enabled: false, type: '%', value: '', overrides: {} }
 const EMPTY = { name: '', category: '', sku: '', type: 'venta', description: '', price: '', cost: '', minStock: 5, image: '', commission: EMPTY_COMMISSION };
 
 /** Alta / edición de producto. El stock solo se carga en el alta; después se usa "Ajustar stock". */
-export default function ProductModal({ negocioId, product = null, categories = [], branches = [], professionals = [], uid, onClose, onToast }) {
+export default function ProductModal({ negocioId, product = null, categories = [], branches = [], professionals = [], uid, onDelete = null, onClose, onToast }) {
   const isEdit = !!product;
   const [form, setForm] = useState(() => (product ? {
     ...EMPTY,
@@ -69,6 +69,9 @@ export default function ProductModal({ negocioId, product = null, categories = [
       description={isEdit ? 'El stock se cambia con "Ajustar stock" para que quede registrado.' : 'Datos del producto y stock inicial.'}
       footer={(
         <>
+          {isEdit && onDelete && (
+            <Button variant="danger-soft" onClick={onDelete} fullWidth className="sm:mr-auto sm:w-auto">Eliminar</Button>
+          )}
           <Button variant="secondary" onClick={onClose} fullWidth className="sm:w-auto">Cancelar</Button>
           <Button onClick={handleSave} disabled={uploading} fullWidth className="sm:w-auto">{isEdit ? 'Guardar cambios' : 'Guardar producto'}</Button>
         </>
