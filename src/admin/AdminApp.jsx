@@ -55,6 +55,8 @@ import FinanzasSection from './finanzas/FinanzasSection';
 import { usePinLock } from './pinLock/usePinLock';
 import { LOCKABLE_MODULES } from '../shared/pinLock/pinLockModel';
 import InventoryPage from './inventory/InventoryPage';
+import { useSalesRange, useDeliveries } from './inventory/useInventory';
+import { chargeRemaining } from './inventory/inventoryModel';
 import SectionTabs from './SectionTabs';
 import PromotionsPage from './promotions/PromotionsPage';
 import { usePromotions } from '../shared/promotions/usePromotions';
@@ -1462,6 +1464,13 @@ const { heroConfig } = useHeroConfig(negocioId);
     }
   };
 
+  // Comisiones de productos (ventas con «Vendido por») e insumos entregados que
+  // se descuentan al pagar. Solo se leen en la pestaña Comisiones.
+  const productCommissionsOn = activeTab === 'commissions' && hasFeature(planFeatures, 'inventario');
+  const chargeSuppliesOn = productCommissionsOn && !!businessSettings?.chargeSupplyDeliveries;
+  const periodSales = useSalesRange(negocioId, periodStart, periodEnd, productCommissionsOn);
+  const { deliveries: supplyDeliveries } = useDeliveries(negocioId, chargeSuppliesOn);
+
   const barberCommissionsList = useMemo(() => {
     if (!Array.isArray(branchBarbers)) return [];
     return branchBarbers.map(barb => {
@@ -1484,17 +1493,50 @@ const { heroConfig } = useHeroConfig(negocioId);
         };
       });
 
+      // Ventas pagadas donde figura en «Vendido por».
+      const ventas = productCommissionsOn
+        ? (periodSales || []).filter(v => v?.sellerId === barb?.id && v?.status === 'paid' && Number(v?.commissionTotal) > 0)
+        : [];
+      const productoDetalle = ventas.map(v => {
+        const amount = Number(v.commissionTotal) || 0;
+        comisionTotal += amount;
+        if (v.commissionPaid) comisionPagada += amount;
+        return {
+          id: v.id,
+          kind: 'producto',
+          serviceName: (v.items || []).filter(i => Number(i?.commission) > 0).map(i => `${i.name} ×${i.qty}`).join(', ') || 'Venta de productos',
+          date: v.date,
+          amount,
+          isConfigured: true,
+          paid: !!v.commissionPaid,
+        };
+      });
+
+      // Insumos por descontar (hasta el fin del periodo), si el negocio los cobra.
+      const insumos = chargeSuppliesOn
+        ? (supplyDeliveries || []).filter(d => d?.professionalId === barb?.id && chargeRemaining(d) > 0 && (!d.date || d.date <= periodEnd))
+          .map(d => ({ id: d.id, productName: d.productName, qty: Math.abs(Number(d.qty) || 0), date: d.date, amount: chargeRemaining(d) }))
+        : [];
+      const insumosTotal = Math.round(insumos.reduce((sum, d) => sum + d.amount, 0) * 100) / 100;
+      const comisionPendiente = Math.round((comisionTotal - comisionPagada) * 100) / 100;
+      const descuento = Math.min(insumosTotal, Math.max(0, comisionPendiente));
+
       return {
         ...barb,
         serviciosCount: barberRangeCompleted.length,
+        productosCount: ventas.length,
         comisionTotal,
         comisionPagada,
-        comisionPendiente: comisionTotal - comisionPagada,
-        detalle,
+        comisionPendiente,
+        insumos,
+        insumosTotal,
+        descuentoInsumos: descuento,
+        aPagar: Math.round((comisionPendiente - descuento) * 100) / 100,
+        detalle: [...detalle, ...productoDetalle].sort((a, b) => String(b.date || '').localeCompare(String(a.date || ''))),
       };
     });
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [branchBarbers, rangeReservations, services, businessProfile]);
+  }, [branchBarbers, rangeReservations, services, businessProfile, periodSales, supplyDeliveries, productCommissionsOn, chargeSuppliesOn, periodEnd]);
 
   // Pago de comisiones: lo registra el backend (método de pago, salida de caja
   // si es efectivo, sin pagos dobles). Antes se marcaba commissionPaid desde aquí.
@@ -3994,6 +4036,7 @@ const { heroConfig } = useHeroConfig(negocioId);
               finanzas={finanzasOn}
               branches={branches}
               clients={clients}
+              professionals={barbers}
               user={user}
               onToast={triggerToast}
             />
@@ -4031,7 +4074,19 @@ const { heroConfig } = useHeroConfig(negocioId);
                   { key: 'serviciosCount', header: t('services'), align: 'right', render: (barb) => <span className="nx-num text-nexus-text-secondary">{barb?.serviciosCount}</span> },
                   { key: 'comisionTotal', header: 'Comisión total', align: 'right', render: (barb) => <span className="nx-num font-bold text-nexus-primary">{formatBs(barb?.comisionTotal)}</span> },
                   { key: 'comisionPagada', header: 'Pagada', align: 'right', render: (barb) => <span className="nx-num font-semibold text-nexus-success-text">{formatBs(barb?.comisionPagada)}</span> },
-                  { key: 'comisionPendiente', header: 'Pendiente', align: 'right', render: (barb) => <span className="nx-num font-semibold text-nexus-error-text">{formatBs(barb?.comisionPendiente)}</span> },
+                  {
+                    key: 'comisionPendiente',
+                    header: 'Pendiente',
+                    align: 'right',
+                    render: (barb) => (
+                      <span className="inline-flex flex-col items-end">
+                        <span className="nx-num font-semibold text-nexus-error-text">{formatBs(barb?.comisionPendiente)}</span>
+                        {barb?.insumosTotal > 0 && (
+                          <span className="nx-num text-xs text-nexus-text-muted">Insumos −{formatBs(barb.insumosTotal)}</span>
+                        )}
+                      </span>
+                    ),
+                  },
                 ]}
                 actions={(barb) => (
                   <>
@@ -4073,6 +4128,7 @@ const { heroConfig } = useHeroConfig(negocioId);
                 <CommissionPayModal
                   professional={payingBarber}
                   amount={payingBarber.comisionPendiente}
+                  deducted={payingBarber.descuentoInsumos}
                   periodLabel={periodStart === periodEnd ? periodStart : `${periodStart} al ${periodEnd}`}
                   paymentMethods={businessSettings.paymentMethods}
                   onClose={() => setPayingBarber(null)}

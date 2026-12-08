@@ -93,7 +93,7 @@ export default function CommissionDetail({ barber, startDate, endDate, branchId,
   // Método con el que se pagó cada servicio (por el pago que lo incluye).
   const metodoDe = useMemo(() => {
     const m = new Map();
-    for (const p of pagos || []) for (const id of p.citaIds || []) m.set(id, p.method);
+    for (const p of pagos || []) for (const id of [...(p.citaIds || []), ...(p.ventaIds || [])]) m.set(id, p.method);
     return m;
   }, [pagos]);
 
@@ -118,6 +118,12 @@ export default function CommissionDetail({ barber, startDate, endDate, branchId,
                     <p className="text-sm font-semibold text-nexus-text">
                       <span className="nx-num">{bs(p.amount)}</span> · {p.method}
                     </p>
+                    {p.deductedAmount > 0 && (
+                      <p className="text-xs text-nexus-text-secondary nx-num">
+                        Comisión {bs(p.grossAmount)} − insumos {bs(p.deductedAmount)}
+                        {p.deductions?.length ? ` (${p.deductions.map((d) => d.productName).filter(Boolean).join(', ')})` : ''}
+                      </p>
+                    )}
                     <p className="text-xs text-nexus-text-secondary">
                       Pagado el {fecha(p.paidAt)} · registró {quien(p.createdBy)}
                       {p.methodChanges.length > 0 ? ` · método cambiado` : ''}
@@ -142,6 +148,24 @@ export default function CommissionDetail({ barber, startDate, endDate, branchId,
         )}
       </section>
 
+      {barber.insumos?.length > 0 && (
+        <section className="rounded-xl border border-nexus-border p-3">
+          <div className="flex items-baseline justify-between gap-3">
+            <p className="text-sm font-semibold text-nexus-text">Insumos por descontar</p>
+            <p className="nx-num text-sm font-bold text-nexus-text">−{bs(barber.insumosTotal)}</p>
+          </div>
+          <ul className="mt-2 space-y-1.5">
+            {barber.insumos.map((d) => (
+              <li key={d.id} className="flex items-center justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate text-nexus-text-secondary">{d.productName}{d.qty > 1 ? ` ×${d.qty}` : ''} · <span className="nx-num">{d.date}</span></span>
+                <span className="nx-num shrink-0 text-nexus-text">{bs(d.amount)}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-2 text-xs text-nexus-text-muted">Se descuenta al pagar. Lo que no alcance queda para el próximo pago.</p>
+        </section>
+      )}
+
       <div className="space-y-2">
         {detalle.map((item) => {
           const metodo = item.paid ? metodoDe.get(item.id) : null;
@@ -149,6 +173,7 @@ export default function CommissionDetail({ barber, startDate, endDate, branchId,
             <div key={item.id} className="flex items-center justify-between gap-3 bg-nexus-background border border-nexus-border rounded-lg p-3">
               <div className="min-w-0">
                 <p className="text-sm font-semibold text-nexus-text truncate">{item.serviceName}</p>
+                {item.kind === 'producto' && <p className="text-xs text-nexus-text-muted">Venta de productos</p>}
                 <p className="text-xs text-nexus-text-secondary nx-num">{item.date}</p>
               </div>
               <div className="text-right shrink-0">

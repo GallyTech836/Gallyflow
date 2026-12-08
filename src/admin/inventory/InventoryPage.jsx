@@ -1,28 +1,31 @@
 import { useMemo, useState } from 'react';
 import {
   Package, Boxes, AlertCircle, XCircle, Plus, Search, Pencil, Trash2, SlidersHorizontal,
-  ArrowLeftRight, TrendingUp, CheckCircle2, Ban, History, DollarSign, Clock, ShoppingCart,
+  ArrowLeftRight, TrendingUp, CheckCircle2, Ban, History, DollarSign, Clock, ShoppingCart, UserCheck,
 } from 'lucide-react';
 import {
   Button, IconButton, Input, Select, Badge, EmptyState, ResponsiveTable, LoadingState, useConfirm,
 } from '../../shared/ui';
 import { useBusinessTerms } from '../../shared/businessProfiles/useBusinessProfile';
 import { useBusinessSettings } from '../../shared/businessSettings/useBusinessSettings';
+import { saveBusinessSettings } from '../../shared/businessSettings/businessSettingsService';
 import { cloudinaryThumb } from '../../shared/cloudinary/uploadImage';
 import {
   branchOptions, stockOf, stockStatus, STOCK_STATUS, SALE_STATUS, MOVEMENT_LABELS, PRODUCT_TYPES,
-  currentMonth, salesSummary, money,
+  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, toInt,
 } from './inventoryModel';
-import { deleteProduct, markSalePaid, voidSale } from './inventoryApi';
-import { useProducts, useSales, useMovements } from './useInventory';
+import { deleteProduct, markSalePaid, voidSale, waiveDeliveryCharge } from './inventoryApi';
+import { useProducts, useSales, useMovements, useDeliveries } from './useInventory';
 import ProductModal from './ProductModal';
 import StockModal from './StockModal';
 import SaleModal from './SaleModal';
 import PurchaseModal from './PurchaseModal';
+import DeliveryModal from './DeliveryModal';
 
 const TABS = [
   { id: 'stock', label: 'Stock' },
   { id: 'ventas', label: 'Ventas' },
+  { id: 'entregas', label: 'Entregas' },
   { id: 'movimientos', label: 'Movimientos' },
 ];
 
@@ -62,7 +65,7 @@ function Kpi({ icon: Icon, label, value, tone = 'primary', active = false, onCli
   );
 }
 
-export default function InventoryPage({ negocioId, branches = [], clients = [], user, onToast, finanzas = false }) {
+export default function InventoryPage({ negocioId, branches = [], clients = [], professionals = [], user, onToast, finanzas = false }) {
   const { t } = useBusinessTerms();
   const { businessSettings } = useBusinessSettings(negocioId);
   const [confirm, confirmDialog] = useConfirm();
@@ -77,6 +80,10 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   const [month, setMonth] = useState(currentMonth());
   const { sales, loading: loadingSales } = useSales(negocioId, month, tab === 'ventas');
   const { movements, loading: loadingMov } = useMovements(negocioId, tab === 'movimientos');
+  const { deliveries, loading: loadingDeliveries } = useDeliveries(negocioId, tab === 'entregas');
+  const chargeEnabled = !!businessSettings?.chargeSupplyDeliveries;
+  const activePros = useMemo(() => professionals.filter((p) => p?.id && p.active !== false), [professionals]);
+  const proName = useMemo(() => Object.fromEntries(professionals.map((p) => [p.id, p.name])), [professionals]);
 
   // ── Filtros de stock ──
   const [search, setSearch] = useState('');
@@ -125,6 +132,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   const [stockModal, setStockModal] = useState(null); // { product, mode }
   const [saleOpen, setSaleOpen] = useState(false);
   const [purchaseOpen, setPurchaseOpen] = useState(false);
+  const [deliveryModal, setDeliveryModal] = useState(null); // { productId }
+  const [proFilter, setProFilter] = useState('all');
+  const [savingCharge, setSavingCharge] = useState(false);
   const uid = user?.uid || null;
 
   const handleDelete = async (p) => {
@@ -170,6 +180,68 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
   };
 
   const typeLabel = (v) => PRODUCT_TYPES.find((x) => x.value === v)?.label || 'Para venta';
+
+  // ── Entregas ──
+  const visibleDeliveries = useMemo(
+    () => deliveries.filter((d) => (scope === 'all' || d.branchKey === scope) && (proFilter === 'all' || d.professionalId === proFilter)),
+    [deliveries, scope, proFilter],
+  );
+  // Duración por profesional y producto (de productos/{id}.deliveryStats).
+  const durationRows = useMemo(() => {
+    const rows = [];
+    for (const p of products) {
+      for (const [proId, st] of Object.entries(p.deliveryStats || {})) {
+        if (proFilter !== 'all' && proId !== proFilter) continue;
+        rows.push({ id: `${p.id}_${proId}`, proId, proName: proName[proId] || 'Profesional eliminado', productName: p.name, stats: st, avg: avgDaysPerUnit(st) });
+      }
+    }
+    return rows.sort((a, b) => a.proName.localeCompare(b.proName, 'es') || a.productName.localeCompare(b.productName, 'es'));
+  }, [products, proFilter, proName]);
+  const pendingCharges = useMemo(
+    () => visibleDeliveries.reduce((sum, d) => sum + chargeRemaining(d), 0),
+    [visibleDeliveries],
+  );
+
+  const toggleCharge = async () => {
+    if (savingCharge) return;
+    setSavingCharge(true);
+    try {
+      await saveBusinessSettings(negocioId, { ...businessSettings, chargeSupplyDeliveries: !chargeEnabled });
+      onToast?.(chargeEnabled ? 'Ya no se cobran los insumos entregados.' : 'Los insumos entregados se descontarán de las comisiones.');
+    } catch (err) {
+      onToast?.(err.message || 'No se pudo guardar.', 'error');
+    } finally {
+      setSavingCharge(false);
+    }
+  };
+
+  const handleWaive = async (d) => {
+    const ok = await confirm({
+      title: '¿Anular este cobro?',
+      subject: `${d.professionalName} · ${d.productName} · ${money(chargeRemaining(d))}`,
+      message: 'La entrega queda registrada, pero ya no se descontará de sus comisiones.',
+      confirmLabel: 'Anular cobro',
+    });
+    if (!ok) return;
+    try {
+      await waiveDeliveryCharge(negocioId, d.id);
+      onToast?.('Cobro anulado.');
+    } catch (err) {
+      onToast?.(err.message || 'No se pudo anular el cobro.', 'error');
+    }
+  };
+
+  const chargeBadge = (d) => {
+    if (!(Number(d.chargeAmount) > 0)) return <span className="text-nexus-text-muted">Sin cobro</span>;
+    const tone = d.chargeWaived ? 'neutral' : d.chargePaid ? 'success' : 'warning';
+    const label = d.chargeWaived ? 'Anulado' : d.chargePaid ? 'Descontado' : (Number(d.chargeDeducted) > 0 ? `Falta ${money(chargeRemaining(d))}` : 'Por descontar');
+    return (
+      <span className="flex flex-col items-end gap-1">
+        <span className="nx-num font-semibold text-nexus-text">{money(d.chargeAmount)}</span>
+        <Badge tone={tone}>{label}</Badge>
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-5 animate-fadeIn">
@@ -293,6 +365,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               actions={(p) => (
                 <>
                   <IconButton icon={SlidersHorizontal} tone="primary" label={`Ajustar stock de ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
+                  {p.type !== 'venta' && activePros.length > 0 && <IconButton icon={UserCheck} label={`Entregar ${p.name} a un ${t('professional').toLowerCase()}`} onClick={() => setDeliveryModal({ productId: p.id })} />}
                   {multi && <IconButton icon={ArrowLeftRight} label={`Traspasar ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'traspaso' })} />}
                   <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
                   <IconButton icon={Trash2} tone="danger" label={`Eliminar ${p.name}`} onClick={() => handleDelete(p)} />
@@ -354,6 +427,18 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                 },
                 ...(multi ? [{ key: 'branch', header: 'Sucursal', render: (s) => s.branchName || '—' }] : []),
                 { key: 'total', header: 'Total', align: 'right', render: (s) => <span className="nx-num font-bold text-nexus-text">{money(s.total)}</span> },
+                {
+                  key: 'seller',
+                  header: 'Vendido por',
+                  render: (s) => (s.sellerId ? (
+                    <span className="block">
+                      <span className="text-nexus-text">{s.sellerName || proName[s.sellerId] || '—'}</span>
+                      {Number(s.commissionTotal) > 0 && (
+                        <span className="block text-xs text-nexus-text-muted nx-num">Comisión {money(s.commissionTotal)}{s.commissionPaid ? ' · pagada' : ''}</span>
+                      )}
+                    </span>
+                  ) : <span className="text-nexus-text-muted">—</span>),
+                },
                 { key: 'pay', header: 'Pago', render: (s) => s.paymentMethod || '—' },
                 { key: 'status', header: 'Estado', render: (s) => { const st = SALE_STATUS[s.status] || SALE_STATUS.paid; return <Badge tone={st.tone}>{st.label}</Badge>; } },
               ]}
@@ -365,6 +450,96 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               ))}
             />
           )}
+        </div>
+      )}
+
+      {/* ───────────── ENTREGAS ───────────── */}
+      {tab === 'entregas' && (
+        <div className="space-y-5">
+          <div className="flex flex-col gap-3 rounded-xl border border-nexus-border bg-nexus-surface p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-nexus-text">Cobrar insumos al {t('professional').toLowerCase()}</p>
+              <p className="text-xs text-nexus-text-muted">
+                {chargeEnabled ? 'Lo entregado se descuenta de sus comisiones al pagarlas.' : 'Las entregas son solo de control.'}
+              </p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={chargeEnabled}
+              aria-label="Cobrar insumos entregados"
+              disabled={savingCharge}
+              onClick={toggleCharge}
+              className={`relative h-6 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full transition-colors disabled:opacity-60 ${chargeEnabled ? 'bg-nexus-primary' : 'bg-nexus-border'}`}
+            >
+              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${chargeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <Select aria-label={t('professional')} value={proFilter} onChange={(e) => setProFilter(e.target.value)} className="sm:w-60">
+              <option value="all">Todos</option>
+              {activePros.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+            <Button icon={UserCheck} onClick={() => setDeliveryModal({ productId: '' })} disabled={!products.length || !activePros.length} className="w-full sm:w-auto">
+              Entregar a {t('professional').toLowerCase()}
+            </Button>
+          </div>
+
+          {chargeEnabled && pendingCharges > 0 && (
+            <p className="text-sm text-nexus-text-secondary">Por descontar de comisiones: <span className="nx-num font-semibold text-nexus-text">{money(pendingCharges)}</span></p>
+          )}
+
+          {durationRows.length > 0 && (
+            <section className="space-y-2">
+              <h3 className="text-sm font-semibold text-nexus-text">Cuánto les dura</h3>
+              <ResponsiveTable
+                rows={durationRows}
+                rowKey={(r) => r.id}
+                breakpoint="lg"
+                columns={[
+                  { key: 'pro', header: t('professional'), primary: true, render: (r) => <span className="font-semibold text-nexus-text">{r.proName}</span> },
+                  { key: 'product', header: 'Producto', render: (r) => r.productName },
+                  { key: 'count', header: 'Entregas', align: 'right', render: (r) => <span className="nx-num">{toInt(r.stats?.deliveries)}</span> },
+                  { key: 'last', header: 'Última', render: (r) => <span className="nx-num">{fmtDate(r.stats?.lastDate)}</span> },
+                  { key: 'avg', header: 'Dura por unidad', align: 'right', render: (r) => <span className="nx-num font-semibold text-nexus-text">{r.avg === null ? 'Falta otra entrega' : `≈ ${fmtDays(r.avg)}`}</span> },
+                ]}
+              />
+            </section>
+          )}
+
+          <section className="space-y-2">
+            <h3 className="text-sm font-semibold text-nexus-text">Historial</h3>
+            {loadingDeliveries ? <LoadingState /> : (
+              <ResponsiveTable
+                rows={visibleDeliveries}
+                rowKey={(d) => d.id}
+                breakpoint="lg"
+                mobileActions="bottom"
+                empty={(
+                  <div className="rounded-xl border border-nexus-border bg-nexus-surface">
+                    <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${t('professional').toLowerCase()} y Nexus calcula cuánto le dura.`} />
+                  </div>
+                )}
+                columns={[
+                  { key: 'pro', header: t('professional'), primary: true, render: (d) => <span className="font-semibold text-nexus-text">{d.professionalName || proName[d.professionalId] || '—'}</span> },
+                  { key: 'product', header: 'Producto', render: (d) => <span>{d.productName} ×{Math.abs(Number(d.qty) || 0)}</span> },
+                  { key: 'date', header: 'Fecha', render: (d) => <span className="nx-num">{fmtDate(d.date)}</span> },
+                  ...(multi ? [{ key: 'branch', header: 'Sucursal', render: (d) => d.branchName || '—' }] : []),
+                  {
+                    key: 'prev',
+                    header: 'La anterior duró',
+                    align: 'right',
+                    render: (d) => <span className="nx-num">{d.daysSincePrevious === null || d.daysSincePrevious === undefined ? '—' : `${fmtDays(d.daysSincePrevious)}${Number(d.prevQty) > 1 ? ` (${d.prevQty} uds)` : ''}`}</span>,
+                  },
+                  { key: 'charge', header: 'Cobro', align: 'right', render: chargeBadge },
+                ]}
+                actions={(d) => (chargeRemaining(d) > 0 ? (
+                  <IconButton icon={Ban} tone="danger" label="Anular cobro" onClick={() => handleWaive(d)} />
+                ) : null)}
+              />
+            )}
+          </section>
         </div>
       )}
 
@@ -396,7 +571,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
                 },
               },
               { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
-              { key: 'reason', header: 'Motivo', render: (m) => <span className="text-nexus-text-secondary">{m.reason || (m.saleId ? 'Venta' : '—')}</span> },
+              { key: 'reason', header: 'Motivo', render: (m) => <span className="text-nexus-text-secondary">{m.type === 'entrega' ? `A ${m.professionalName || '—'}${m.reason ? ` · ${m.reason}` : ''}` : m.reason || (m.saleId ? 'Venta' : '—')}</span> },
             ]}
           />
         )
@@ -407,6 +582,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           negocioId={negocioId}
           product={productModal.product}
           categories={categories}
+          professionals={activePros}
           branches={branches}
           uid={uid}
           onClose={() => setProductModal(null)}
@@ -432,6 +608,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           branches={branches}
           clients={clients}
           paymentMethods={businessSettings?.paymentMethods || []}
+          professionals={activePros}
           initialBranch={scope === 'all' ? null : scope}
           uid={uid}
           onClose={() => setSaleOpen(false)}
@@ -444,6 +621,20 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           branches={branches}
           initialBranch={scope === 'all' ? null : scope}
           onClose={() => setPurchaseOpen(false)}
+          onToast={onToast}
+        />
+      )}
+      {deliveryModal && (
+        <DeliveryModal
+          negocioId={negocioId}
+          products={products}
+          professionals={activePros}
+          branches={branches}
+          initialBranch={scope === 'all' ? null : scope}
+          initialProductId={deliveryModal.productId}
+          chargeEnabled={chargeEnabled}
+          uid={uid}
+          onClose={() => setDeliveryModal(null)}
           onToast={onToast}
         />
       )}

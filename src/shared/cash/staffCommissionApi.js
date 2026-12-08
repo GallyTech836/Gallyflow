@@ -22,3 +22,21 @@ export async function collectMyCommissions({ startDate, endDate, method }) {
     return { ok: false, error: 'Sin conexión. Revisa tu internet e inténtalo de nuevo.' };
   }
 }
+
+/**
+ * Comisiones de productos del profesional en el periodo: sus ventas y los
+ * insumos que se le descontarán. -> { ok, data?: { sales, productsTotal,
+ * productsPending, productsPaid, pendingDeductions, pendingDeductionsTotal } }
+ */
+export async function getMyProductCommissions({ startDate, endDate }) {
+  try {
+    const qs = new URLSearchParams({ startDate, endDate });
+    const res = await fetch(`${BASE_URL}/staff/product-commissions?${qs}`, { headers: await sessionHeaders() });
+    let data = null;
+    try { data = await res.json(); } catch { data = null; }
+    if (!res.ok) return { ok: false, error: data?.error || 'No se pudieron cargar las comisiones de productos.' };
+    return { ok: true, data };
+  } catch {
+    return { ok: false, error: 'Sin conexión.' };
+  }
+}

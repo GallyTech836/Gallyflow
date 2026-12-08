@@ -17,6 +17,7 @@ import { logger } from '../utils/logger.js';
 import {
   CashError, getCurrentCash, listCashSessions, getCashSession, openCash, addCashOut, closeCash,
   correctCashSession, registerCommissionPayment, listCommissionPayments, changeCommissionPaymentMethod,
+  getStaffProductCommissions,
 } from '../services/cash/cashService.js';
 
 const router = Router();
@@ -114,6 +115,16 @@ router.post('/staff/commission-payments', identifyRequester, requireSession, req
     branchId: null,
     actor: req.actor,
   });
+}));
+
+// Comisiones de productos del profesional (sus ventas y los insumos que se le
+// descontarán). Solo las suyas: barberId = su uid, nunca del query.
+router.get('/staff/product-commissions', identifyRequester, requireSession, requireStaffMember, requireCommissionsPermission, requireCapability('comisiones'), handle((req) => {
+  const { startDate, endDate } = req.query || {};
+  if (!ISO_DATE.test(String(startDate || '')) || !ISO_DATE.test(String(endDate || '')) || startDate > endDate) {
+    throw new CashError(400, 'Periodo no válido.', 'RANGE_INVALID');
+  }
+  return getStaffProductCommissions(req.negocioId, { barberId: req.actor.uid, startDate, endDate });
 }));
 
 export default router;
