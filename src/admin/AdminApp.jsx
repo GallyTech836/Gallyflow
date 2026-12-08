@@ -3081,7 +3081,7 @@ const { heroConfig } = useHeroConfig(negocioId);
 
             {activeTab === 'inventory' && (
               // Inventario pone aquí "Nueva operación" y "Nuevo producto" (portal).
-              <span id="nx-inventory-header-actions" className="flex shrink-0 items-center gap-2" />
+              <span id="nx-inventory-header-actions" className="ml-auto flex shrink-0 items-center gap-2" />
             )}
 
             {!tabNeedsPin && activeTab === 'barbers' && barberBranchOptions.length > 1 && (

@@ -70,10 +70,6 @@ function SummaryCard({ icon: Icon, title, value, detail, action, badge }) {
   );
 }
 
-function Section({ children, className = '' }) {
-  return <section className={`min-w-0 space-y-4 ${className}`}>{children}</section>;
-}
-
 function Panel({ title, icon: Icon, actions, children, className = '' }) {
   return (
     <div className={`min-w-0 rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5 ${className}`}>
@@ -415,20 +411,20 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         <SummaryCard
           icon={Package}
           title="Stock total"
-          value={`${kpis.count} ${kpis.count === 1 ? 'producto' : 'productos'} · ${kpis.units} uds.`}
+          value={`${kpis.units} uds.`}
           badge={(kpis.low + kpis.out) > 0 && (
             <button type="button" onClick={() => setStatusFilter((s) => (s === 'low' ? 'all' : 'low'))} className="shrink-0 cursor-pointer">
               <Badge tone="danger">{kpis.low + kpis.out} bajo stock</Badge>
             </button>
           )}
-          detail={<span className="nx-num">{money(kpis.value)} en stock</span>}
+          detail={<span className="nx-num">{kpis.count} {kpis.count === 1 ? 'producto' : 'productos'} · {money(kpis.value)}</span>}
         />
         <SummaryCard
           icon={ShoppingCart}
           title="Ventas de hoy"
-          value={`${money(summary.todayIncome)} · ${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}`}
+          value={money(summary.todayIncome)}
           action={<button type="button" onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)} className={CARD_BTN}><Plus size={14} aria-hidden="true" />Vender</button>}
-          detail={!isCurrentMonth ? 'Del mes actual' : null}
+          detail={isCurrentMonth ? `${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}` : 'Del mes actual'}
         />
         <SummaryCard
           icon={Truck}
@@ -445,10 +441,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
-        {/* ───────────── Columna izquierda ───────────── */}
-        <Section className="xl:col-span-3">
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
           <Panel
+            className="lg:col-span-2"
             title="Productos"
             actions={(
               <>
@@ -565,10 +560,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               </div>
             </div>
           </Panel>
-        </Section>
 
-        {/* ───────────── Columna derecha ───────────── */}
-        <Section className="xl:col-span-2">
           <Panel
             title={`Entregas a ${prosLabel.toLowerCase()}`}
             actions={<Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
@@ -619,7 +611,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
             )}
           </Panel>
 
-          <Panel title="Movimientos recientes" icon={History}>
+          <Panel className="lg:col-span-2" title="Movimientos recientes" icon={History}>
             {loadingMov ? <LoadingState /> : (
               <ResponsiveTable
                 rows={visibleMovements.slice(0, RECENT_MOVEMENTS)}
@@ -635,7 +627,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               </button>
             )}
           </Panel>
-        </Section>
       </div>
 
       {/* ───────────── Listados completos ───────────── */}
