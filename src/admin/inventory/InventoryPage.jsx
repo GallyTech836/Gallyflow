@@ -1,10 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
-  Package, Boxes, AlertCircle, XCircle, Plus, Search, Pencil, Trash2, SlidersHorizontal,
-  ArrowLeftRight, TrendingUp, CheckCircle2, Ban, History, DollarSign, Clock, ShoppingCart, UserCheck,
+  Package, Plus, Search, Pencil, Trash2, SlidersHorizontal, TrendingUp, CheckCircle2, Ban, History,
+  ShoppingCart, UserCheck, ChevronDown, ChevronRight, RefreshCw, Truck, Clock,
 } from 'lucide-react';
 import {
-  Button, IconButton, Input, Select, Badge, EmptyState, ResponsiveTable, LoadingState, useConfirm,
+  Button, IconButton, Input, Select, Badge, EmptyState, ResponsiveTable, LoadingState, Modal, useConfirm,
 } from '../../shared/ui';
 import { useBusinessTerms } from '../../shared/businessProfiles/useBusinessProfile';
 import { useBusinessSettings } from '../../shared/businessSettings/useBusinessSettings';
@@ -12,7 +13,7 @@ import { saveBusinessSettings } from '../../shared/businessSettings/businessSett
 import { cloudinaryThumb } from '../../shared/cloudinary/uploadImage';
 import {
   branchOptions, stockOf, stockStatus, STOCK_STATUS, SALE_STATUS, MOVEMENT_LABELS, PRODUCT_TYPES,
-  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, toInt,
+  currentMonth, salesSummary, money, avgDaysPerUnit, fmtDays, chargeRemaining, toInt, todayLocal, isSellable,
 } from './inventoryModel';
 import { deleteProduct, markSalePaid, voidSale, waiveDeliveryCharge } from './inventoryApi';
 import { useProducts, useSales, useMovements, useDeliveries } from './useInventory';
@@ -22,12 +23,14 @@ import SaleModal from './SaleModal';
 import PurchaseModal from './PurchaseModal';
 import DeliveryModal from './DeliveryModal';
 
-const TABS = [
-  { id: 'stock', label: 'Stock' },
-  { id: 'ventas', label: 'Ventas' },
-  { id: 'entregas', label: 'Entregas' },
-  { id: 'movimientos', label: 'Movimientos' },
-];
+// Inventario en una sola pantalla: tarjetas de resumen, productos con
+// acciones rápidas (vender, entregar, reabastecer), resumen de ventas del
+// mes, entregas a profesionales y movimientos recientes. Los listados
+// completos (ventas del mes, todas las entregas, todos los movimientos) se
+// abren en una ventana.
+
+const RECENT_MOVEMENTS = 6;
+const RECENT_DURATIONS = 5;
 
 const fmtDate = (ymd) => {
   const [y, m, d] = String(ymd || '').split('-');
@@ -36,56 +39,156 @@ const fmtDate = (ymd) => {
 const fmtTs = (ts) => {
   const d = ts?.toDate ? ts.toDate() : null;
   if (!d) return '—';
-  return d.toLocaleString('es-BO', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleString('es-BO', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+};
+const tsDay = (ts) => {
+  const d = ts?.toDate ? ts.toDate() : null;
+  return d ? todayLocal(d) : null;
+};
+const monthLabel = (ym) => {
+  const [y, m] = String(ym || '').split('-').map(Number);
+  if (!y || !m) return '';
+  const s = new Date(y, m - 1, 1).toLocaleDateString('es-BO', { month: 'long', year: 'numeric' });
+  return s.charAt(0).toUpperCase() + s.slice(1);
 };
 
-function Kpi({ icon: Icon, label, value, tone = 'primary', active = false, onClick }) {
-  const tones = {
-    primary: 'bg-nexus-primary-soft text-nexus-primary',
-    success: 'bg-nexus-success-bg text-nexus-success-text',
-    warning: 'bg-nexus-warning-bg text-nexus-warning-text',
-    danger: 'bg-nexus-error-bg text-nexus-error-text',
-  };
-  const Tag = onClick ? 'button' : 'div';
+/** Tarjeta de resumen: título con ícono, acción opcional y cifra principal. */
+function SummaryCard({ icon: Icon, title, value, detail, action, badge }) {
   return (
-    <Tag
-      type={onClick ? 'button' : undefined}
-      onClick={onClick}
-      aria-pressed={onClick ? active : undefined}
-      className={`flex items-center justify-between gap-3 rounded-xl border bg-nexus-surface p-4 text-left shadow-[var(--nx-shadow-sm)] transition-colors ${active ? 'border-nexus-primary ring-2 ring-nexus-primary/15' : 'border-nexus-border'} ${onClick ? 'cursor-pointer hover:border-nexus-primary/50' : ''}`}
-    >
-      <div className="min-w-0">
-        <p className="text-xs font-medium text-nexus-text-secondary">{label}</p>
-        <p className="nx-num mt-1 truncate text-xl font-bold text-nexus-text">{value}</p>
+    <div className="flex min-w-0 flex-col gap-2 rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5">
+      <div className="flex items-start justify-between gap-2">
+        <p className="flex min-w-0 items-center gap-2 text-sm font-medium text-nexus-text">
+          <Icon size={16} className="shrink-0 text-nexus-text-secondary" aria-hidden="true" />
+          <span className="truncate">{title}</span>
+        </p>
+        {badge || action}
       </div>
-      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${tones[tone]}`}>
-        <Icon size={18} aria-hidden="true" />
-      </span>
-    </Tag>
+      <p className="nx-num truncate text-xl font-bold text-nexus-text sm:text-2xl">{value}</p>
+      {detail && <div className="min-w-0 text-xs text-nexus-text-muted">{detail}</div>}
+    </div>
   );
+}
+
+function Section({ title, children }) {
+  return (
+    <section className="min-w-0 space-y-3">
+      <h2 className="text-lg font-bold text-nexus-text">{title}</h2>
+      {children}
+    </section>
+  );
+}
+
+function Panel({ title, icon: Icon, actions, children, className = '' }) {
+  return (
+    <div className={`min-w-0 rounded-2xl border border-nexus-border bg-nexus-surface p-4 shadow-[var(--nx-shadow-sm)] sm:p-5 ${className}`}>
+      {(title || actions) && (
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          {title && (
+            <h3 className="flex items-center gap-2 text-base font-semibold text-nexus-text">
+              {Icon && <Icon size={16} className="text-nexus-text-secondary" aria-hidden="true" />}
+              {title}
+            </h3>
+          )}
+          {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** Acción rápida de una fila de producto (Vender, Entregar, Reabastecer). */
+function QuickChip({ icon: Icon, label, onClick, tone = 'neutral', disabled = false, title }) {
+  const tones = {
+    success: 'border-nexus-success/30 bg-nexus-success-bg text-nexus-success-text',
+    warning: 'border-nexus-warning/30 bg-nexus-warning-bg text-nexus-warning-text',
+    neutral: 'border-nexus-border bg-nexus-surface text-nexus-text-secondary',
+  };
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={title || label}
+      className={`inline-flex h-8 items-center gap-1 rounded-full border px-2.5 text-xs font-semibold transition-opacity hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer ${tones[tone]}`}
+    >
+      <Icon size={13} aria-hidden="true" />
+      {label}
+    </button>
+  );
+}
+
+/** Botón "Nueva operación" con menú: Venta, Entrega y (con Finanzas) Compra. */
+function NewOperationMenu({ items }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const close = (e) => { if (!ref.current?.contains(e.target)) setOpen(false); };
+    const esc = (e) => { if (e.key === 'Escape') setOpen(false); };
+    document.addEventListener('mousedown', close);
+    document.addEventListener('keydown', esc);
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', esc); };
+  }, [open]);
+  return (
+    <span ref={ref} className="relative shrink-0">
+      <Button size="sm" variant="secondary" icon={Plus} onClick={() => setOpen((v) => !v)} aria-haspopup="menu" aria-expanded={open}>
+        <span className="hidden sm:inline">Nueva operación</span>
+        <span className="sm:hidden">Nueva</span>
+        <ChevronDown size={14} aria-hidden="true" />
+      </Button>
+      {open && (
+        <div role="menu" className="absolute right-0 top-full z-40 mt-1.5 w-44 rounded-xl border border-nexus-border bg-nexus-surface p-1 shadow-[var(--nx-shadow-lg)]">
+          {items.filter(Boolean).map(({ label, icon: Icon, onClick, disabled }) => (
+            <button
+              key={label}
+              type="button"
+              role="menuitem"
+              disabled={disabled}
+              onClick={() => { setOpen(false); onClick(); }}
+              className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm text-nexus-text hover:bg-nexus-surface-hover disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer"
+            >
+              <Icon size={15} className="text-nexus-text-secondary" aria-hidden="true" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+    </span>
+  );
+}
+
+/** Lugar de la cabecera del admin donde van los botones de Inventario. */
+function useHeaderSlot() {
+  const [el, setEl] = useState(null);
+  useEffect(() => { setEl(document.getElementById('nx-inventory-header-actions')); }, []);
+  return el;
 }
 
 export default function InventoryPage({ negocioId, branches = [], clients = [], professionals = [], user, onToast, finanzas = false }) {
   const { t } = useBusinessTerms();
+  const proLabel = t('professional').toLowerCase();
+  const prosLabel = t('professionals');
   const { businessSettings } = useBusinessSettings(negocioId);
   const [confirm, confirmDialog] = useConfirm();
-  const [tab, setTab] = useState('stock');
+  const headerSlot = useHeaderSlot();
   const opts = useMemo(() => branchOptions(branches), [branches]);
   const multi = opts.length > 1;
   const [branchKey, setBranchKey] = useState('all');
   const scope = multi ? (opts.some((b) => b.key === branchKey) ? branchKey : 'all') : opts[0].key;
 
-  // ── Datos ──
+  // ── Datos (todo en una pantalla) ──
   const { products, loading: loadingProducts } = useProducts(negocioId);
   const [month, setMonth] = useState(currentMonth());
-  const { sales, loading: loadingSales } = useSales(negocioId, month, tab === 'ventas');
-  const { movements, loading: loadingMov } = useMovements(negocioId, tab === 'movimientos');
-  const { deliveries, loading: loadingDeliveries } = useDeliveries(negocioId, tab === 'entregas');
+  const { sales, loading: loadingSales } = useSales(negocioId, month, true);
+  const { movements, loading: loadingMov } = useMovements(negocioId, true);
+  const { deliveries, loading: loadingDeliveries } = useDeliveries(negocioId, true);
   const chargeEnabled = !!businessSettings?.chargeSupplyDeliveries;
   const activePros = useMemo(() => professionals.filter((p) => p?.id && p.active !== false), [professionals]);
   const proName = useMemo(() => Object.fromEntries(professionals.map((p) => [p.id, p.name])), [professionals]);
+  const uid = user?.uid || null;
 
-  // ── Filtros de stock ──
+  // ── Productos ──
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -93,7 +196,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     () => [...new Set(products.map((p) => p.category).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'es')),
     [products],
   );
-
   const kpis = useMemo(() => {
     let units = 0; let low = 0; let out = 0; let value = 0;
     for (const p of products) {
@@ -106,7 +208,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     }
     return { count: products.length, units, low, out, value };
   }, [products, scope, branches]);
-
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return products.filter((p) => {
@@ -116,26 +217,61 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
       return (p.name || '').toLowerCase().includes(q) || (p.sku || '').toLowerCase().includes(q) || (p.category || '').toLowerCase().includes(q);
     });
   }, [products, search, category, statusFilter, scope, branches]);
-
-  const visibleSales = useMemo(
-    () => (scope === 'all' ? sales : sales.filter((s) => s.branchKey === scope)),
-    [sales, scope],
+  const lowList = useMemo(
+    () => products.filter((p) => stockStatus(p, scope, branches) !== 'ok').slice(0, 2),
+    [products, scope, branches],
   );
+
+  // ── Ventas ──
+  const visibleSales = useMemo(() => (scope === 'all' ? sales : sales.filter((s) => s.branchKey === scope)), [sales, scope]);
   const summary = useMemo(() => salesSummary(visibleSales), [visibleSales]);
+  const isCurrentMonth = month === currentMonth();
+
+  // ── Entregas ──
+  const scopedDeliveries = useMemo(
+    () => deliveries.filter((d) => scope === 'all' || d.branchKey === scope),
+    [deliveries, scope],
+  );
+  const monthDeliveries = useMemo(() => scopedDeliveries.filter((d) => String(d.date || '').startsWith(currentMonth())), [scopedDeliveries]);
+  const topReceiver = useMemo(() => {
+    const count = {};
+    for (const d of monthDeliveries) count[d.professionalId] = (count[d.professionalId] || 0) + 1;
+    const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
+    if (!best) return null;
+    return { name: proName[best[0]] || monthDeliveries.find((d) => d.professionalId === best[0])?.professionalName || '', count: best[1] };
+  }, [monthDeliveries, proName]);
+  const pendingCharges = useMemo(() => scopedDeliveries.reduce((sum, d) => sum + chargeRemaining(d), 0), [scopedDeliveries]);
+  // Duración por profesional y producto (de productos/{id}.deliveryStats).
+  const durationRows = useMemo(() => {
+    const rows = [];
+    for (const p of products) {
+      for (const [proId, st] of Object.entries(p.deliveryStats || {})) {
+        rows.push({
+          id: `${p.id}_${proId}`, productId: p.id, proId,
+          proName: proName[proId] || 'Profesional eliminado', productName: p.name, stats: st, avg: avgDaysPerUnit(st),
+        });
+      }
+    }
+    return rows.sort((a, b) => String(b.stats?.lastDate || '').localeCompare(String(a.stats?.lastDate || '')));
+  }, [products, proName]);
+
+  // ── Movimientos ──
   const visibleMovements = useMemo(
     () => (scope === 'all' ? movements : movements.filter((m) => m.branchKey === scope || m.toBranchKey === scope)),
     [movements, scope],
   );
+  const todayMovements = useMemo(() => visibleMovements.filter((m) => tsDay(m.createdAt) === todayLocal()).length, [visibleMovements]);
 
   // ── Modales ──
   const [productModal, setProductModal] = useState(null); // { product|null }
   const [stockModal, setStockModal] = useState(null); // { product, mode }
-  const [saleOpen, setSaleOpen] = useState(false);
+  const [saleModal, setSaleModal] = useState(null); // { productId }
   const [purchaseOpen, setPurchaseOpen] = useState(false);
   const [deliveryModal, setDeliveryModal] = useState(null); // { productId }
-  const [proFilter, setProFilter] = useState('all');
+  const [salesListOpen, setSalesListOpen] = useState(false);
+  const [deliveriesList, setDeliveriesList] = useState(null); // { proId?, productId? }
+  const [movementsOpen, setMovementsOpen] = useState(false);
   const [savingCharge, setSavingCharge] = useState(false);
-  const uid = user?.uid || null;
 
   const handleDelete = async (p) => {
     const total = stockOf(p, 'all', branches);
@@ -179,29 +315,6 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     }
   };
 
-  const typeLabel = (v) => PRODUCT_TYPES.find((x) => x.value === v)?.label || 'Para venta';
-
-  // ── Entregas ──
-  const visibleDeliveries = useMemo(
-    () => deliveries.filter((d) => (scope === 'all' || d.branchKey === scope) && (proFilter === 'all' || d.professionalId === proFilter)),
-    [deliveries, scope, proFilter],
-  );
-  // Duración por profesional y producto (de productos/{id}.deliveryStats).
-  const durationRows = useMemo(() => {
-    const rows = [];
-    for (const p of products) {
-      for (const [proId, st] of Object.entries(p.deliveryStats || {})) {
-        if (proFilter !== 'all' && proId !== proFilter) continue;
-        rows.push({ id: `${p.id}_${proId}`, proId, proName: proName[proId] || 'Profesional eliminado', productName: p.name, stats: st, avg: avgDaysPerUnit(st) });
-      }
-    }
-    return rows.sort((a, b) => a.proName.localeCompare(b.proName, 'es') || a.productName.localeCompare(b.productName, 'es'));
-  }, [products, proFilter, proName]);
-  const pendingCharges = useMemo(
-    () => visibleDeliveries.reduce((sum, d) => sum + chargeRemaining(d), 0),
-    [visibleDeliveries],
-  );
-
   const toggleCharge = async () => {
     if (savingCharge) return;
     setSavingCharge(true);
@@ -231,189 +344,335 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
     }
   };
 
+  const typeLabel = (v) => PRODUCT_TYPES.find((x) => x.value === v)?.label || 'Para venta';
+  const canDeliver = products.length > 0 && activePros.length > 0;
+
   const chargeBadge = (d) => {
     if (!(Number(d.chargeAmount) > 0)) return <span className="text-nexus-text-muted">Sin cobro</span>;
     const tone = d.chargeWaived ? 'neutral' : d.chargePaid ? 'success' : 'warning';
     const label = d.chargeWaived ? 'Anulado' : d.chargePaid ? 'Descontado' : (Number(d.chargeDeducted) > 0 ? `Falta ${money(chargeRemaining(d))}` : 'Por descontar');
     return (
-      <span className="flex flex-col items-end gap-1">
+      <span className="inline-flex flex-col items-end gap-1">
         <span className="nx-num font-semibold text-nexus-text">{money(d.chargeAmount)}</span>
         <Badge tone={tone}>{label}</Badge>
       </span>
     );
   };
 
+  const movementDetail = (m) => {
+    if (m.type === 'entrega') return m.professionalName || proName[m.professionalId] || '—';
+    if (m.type === 'traspaso') return `${m.branchName} → ${m.toBranchName}`;
+    return m.reason || (m.saleId ? 'Venta' : '—');
+  };
+  const movementChange = (m) => {
+    const n = Number(m.qty) || 0;
+    const shown = m.type === 'traspaso' ? `${n}` : `${n > 0 ? '+' : ''}${n}`;
+    const tone = m.type === 'traspaso' ? 'neutral' : n < 0 ? 'danger' : 'success';
+    return <Badge tone={tone}><span className="nx-num">{shown}</span></Badge>;
+  };
+  const movementColumns = [
+    { key: 'when', header: 'Fecha', primary: true, render: (m) => <span className="nx-num font-semibold text-nexus-text">{fmtTs(m.createdAt)}</span> },
+    { key: 'product', header: 'Producto', render: (m) => <span className="text-nexus-text">{m.productName || '—'}</span> },
+    { key: 'type', header: 'Tipo', render: (m) => <span className="text-nexus-text-secondary">{MOVEMENT_LABELS[m.type] || m.type}</span> },
+    { key: 'qty', header: 'Cambio', align: 'right', render: movementChange },
+    { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
+    { key: 'detail', header: 'Detalle', render: (m) => <span className="text-nexus-text-secondary">{movementDetail(m)}</span> },
+  ];
+
+  const headerActions = (
+    <>
+      <NewOperationMenu
+        items={[
+          { label: 'Venta', icon: TrendingUp, onClick: () => setSaleModal({ productId: '' }), disabled: !products.some(isSellable) },
+          { label: 'Entrega', icon: Truck, onClick: () => setDeliveryModal({ productId: '' }), disabled: !canDeliver },
+          finanzas && { label: 'Compra', icon: ShoppingCart, onClick: () => setPurchaseOpen(true), disabled: !products.length },
+        ]}
+      />
+      <Button size="sm" variant="secondary" icon={Plus} onClick={() => setProductModal({ product: null })}>
+        <span className="hidden sm:inline">Nuevo producto</span>
+        <span className="sm:hidden">Producto</span>
+      </Button>
+    </>
+  );
+
   return (
-    <div className="space-y-5 animate-fadeIn">
-      {/* Pestañas + sucursal */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between border-b border-nexus-border">
-        <div className="flex gap-6" role="tablist">
-          {TABS.map((x) => (
-            <button
-              key={x.id}
-              type="button"
-              role="tab"
-              aria-selected={tab === x.id}
-              onClick={() => setTab(x.id)}
-              className={`relative h-10 px-1 text-sm font-semibold transition-colors cursor-pointer ${tab === x.id ? 'text-nexus-primary' : 'text-nexus-text-secondary hover:text-nexus-text'}`}
-            >
-              {x.label}
-              {tab === x.id && <span className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-nexus-primary" />}
-            </button>
-          ))}
+    <div className="space-y-6 animate-fadeIn">
+      {headerSlot && createPortal(headerActions, headerSlot)}
+
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight text-nexus-text">Panel de control</h1>
+          <p className="text-sm text-nexus-text-secondary">Inventario, ventas y entregas a {prosLabel.toLowerCase()}</p>
         </div>
         {multi && (
-          <div className="pb-2 sm:w-56">
-            <Select aria-label="Sucursal" value={scope} onChange={(e) => setBranchKey(e.target.value)}>
-              <option value="all">Todas las sucursales</option>
-              {opts.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
-            </Select>
-          </div>
+          <Select aria-label="Sucursal" value={scope} onChange={(e) => setBranchKey(e.target.value)} className="sm:w-56">
+            <option value="all">Todas las sucursales</option>
+            {opts.map((b) => <option key={b.key} value={b.key}>{b.name}</option>)}
+          </Select>
         )}
       </div>
 
-      {/* ───────────── STOCK ───────────── */}
-      {tab === 'stock' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi icon={Package} label="Productos" value={kpis.count} active={statusFilter === 'all'} onClick={() => setStatusFilter('all')} />
-            <Kpi icon={Boxes} label="Unidades en stock" value={kpis.units} tone="success" />
-            <Kpi icon={AlertCircle} label="Bajo stock" value={kpis.low} tone="warning" active={statusFilter === 'low'} onClick={() => setStatusFilter((s) => (s === 'low' ? 'all' : 'low'))} />
-            <Kpi icon={XCircle} label="Agotados" value={kpis.out} tone="danger" active={statusFilter === 'out'} onClick={() => setStatusFilter((s) => (s === 'out' ? 'all' : 'out'))} />
-          </div>
+      {/* ── Resumen ── */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <SummaryCard
+          icon={Package}
+          title="Stock total"
+          value={`${kpis.count} ${kpis.count === 1 ? 'producto' : 'productos'} · ${kpis.units} uds.`}
+          badge={(kpis.low + kpis.out) > 0 && (
+            <button type="button" onClick={() => setStatusFilter((s) => (s === 'low' ? 'all' : 'low'))} className="shrink-0 cursor-pointer">
+              <Badge tone="danger">{kpis.low + kpis.out} bajo stock</Badge>
+            </button>
+          )}
+          detail={lowList.length > 0 ? (
+            <span className="flex flex-wrap items-center gap-1.5">
+              {lowList.map((p) => {
+                const st = STOCK_STATUS[stockStatus(p, scope, branches)];
+                return <span key={p.id} className="inline-flex items-center gap-1.5">{p.name} <Badge tone={st.tone}>{st.label}</Badge></span>;
+              })}
+              <span className="nx-num">· {money(kpis.value)}</span>
+            </span>
+          ) : <span className="nx-num">Valor a precio de venta: {money(kpis.value)}</span>}
+        />
+        <SummaryCard
+          icon={ShoppingCart}
+          title="Ventas de hoy"
+          value={`${money(summary.todayIncome)} · ${summary.todayCount} ${summary.todayCount === 1 ? 'venta' : 'ventas'}`}
+          action={<Button size="sm" variant="secondary" icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Vender</Button>}
+          detail={!isCurrentMonth ? 'Cambia al mes actual en el resumen para ver hoy.' : null}
+        />
+        <SummaryCard
+          icon={Truck}
+          title={`Entregas a ${prosLabel.toLowerCase()}`}
+          value={topReceiver ? `${monthDeliveries.length} ${monthDeliveries.length === 1 ? 'entrega' : 'entregas'} · ${topReceiver.name}` : `${monthDeliveries.length} entregas`}
+          action={<Button size="sm" variant="secondary" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
+          detail={chargeEnabled && pendingCharges > 0 ? <span className="nx-num">Por descontar de comisiones: {money(pendingCharges)}</span> : 'En este mes'}
+        />
+        <SummaryCard
+          icon={Clock}
+          title="Últimos movimientos"
+          value={`${todayMovements} ${todayMovements === 1 ? 'registrado' : 'registrados'} hoy`}
+          detail={visibleMovements[0] ? `Último: ${MOVEMENT_LABELS[visibleMovements[0].type] || visibleMovements[0].type} · ${fmtTs(visibleMovements[0].createdAt)}` : 'Sin movimientos todavía'}
+        />
+      </div>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <div className="relative sm:w-64">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        {/* ───────────── Columna izquierda ───────────── */}
+        <Section title="Inventario y ventas rápidas">
+          <Panel
+            title="Productos y ventas rápidas"
+            actions={(
+              <>
+                <Button size="sm" icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Nueva venta</Button>
+                {finanzas && <Button size="sm" icon={ShoppingCart} onClick={() => setPurchaseOpen(true)} disabled={!products.length}>Registrar compra</Button>}
+              </>
+            )}
+          >
+            <div className="mb-3 flex flex-col gap-2 sm:flex-row">
+              <div className="relative flex-1">
                 <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-nexus-text-muted" aria-hidden="true" />
-                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar por nombre o SKU…" className="pl-9" aria-label="Buscar producto" />
+                <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Buscar producto o SKU…" className="pl-9" aria-label="Buscar producto" />
               </div>
-              <Select aria-label="Categoría" value={category} onChange={(e) => setCategory(e.target.value)} className="sm:w-52">
+              <Select aria-label="Categoría" value={category} onChange={(e) => setCategory(e.target.value)} className="sm:w-48">
                 <option value="all">Todas las categorías</option>
                 {categories.map((c) => <option key={c} value={c}>{c}</option>)}
               </Select>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
-              {/* Registrar compra: solo con Finanzas (anota el gasto en el mismo paso). */}
-              {finanzas && <Button variant="secondary" icon={ShoppingCart} onClick={() => setPurchaseOpen(true)} disabled={!products.length} className="w-full sm:w-auto">Registrar compra</Button>}
-              <Button icon={Plus} onClick={() => setProductModal({ product: null })} className="w-full sm:w-auto">Nuevo producto</Button>
-            </div>
-          </div>
+            {statusFilter !== 'all' && (
+              <button type="button" onClick={() => setStatusFilter('all')} className="mb-3 text-xs font-medium text-nexus-primary hover:underline cursor-pointer">
+                Mostrando solo bajo stock · ver todos
+              </button>
+            )}
 
-          {loadingProducts ? (
-            <LoadingState />
-          ) : (
-            <ResponsiveTable
-              rows={filteredProducts}
-              rowKey={(p) => p.id}
-              breakpoint="lg"
-              empty={(
-                <div className="rounded-xl border border-nexus-border bg-nexus-surface">
-                  <EmptyState
-                    icon={Package}
-                    title={products.length ? 'Ningún producto coincide con el filtro' : 'Aún no hay productos'}
-                    description={products.length ? 'Prueba con otra búsqueda o categoría.' : 'Registra tus productos para controlar el stock y vender.'}
-                    action={!products.length && <Button icon={Plus} onClick={() => setProductModal({ product: null })}>Nuevo producto</Button>}
-                  />
-                </div>
-              )}
-              columns={[
-                {
-                  key: 'name',
-                  header: 'Producto',
-                  primary: true,
-                  render: (p) => (
-                    <span className="flex min-w-0 items-center gap-3">
-                      {p.image ? (
-                        <img src={cloudinaryThumb(p.image, 120)} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-nexus-border bg-nexus-background object-cover" loading="lazy" />
-                      ) : (
-                        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-nexus-border bg-nexus-background text-nexus-text-muted"><Package size={18} aria-hidden="true" /></span>
-                      )}
-                      <span className="min-w-0">
-                        <span className="block truncate font-semibold text-nexus-text">{p.name}</span>
-                        <span className="block truncate text-xs text-nexus-text-muted">
-                          {[p.category, p.sku].filter(Boolean).join(' · ')}{p.type && p.type !== 'venta' ? ` · ${typeLabel(p.type)}` : ''}
+            {loadingProducts ? <LoadingState /> : (
+              <ResponsiveTable
+                rows={filteredProducts}
+                rowKey={(p) => p.id}
+                breakpoint="lg"
+                mobileActions="bottom"
+                empty={(
+                  <div className="rounded-xl border border-nexus-border">
+                    <EmptyState
+                      icon={Package}
+                      title={products.length ? 'Ningún producto coincide con el filtro' : 'Aún no hay productos'}
+                      description={products.length ? 'Prueba con otra búsqueda o categoría.' : 'Registra tus productos para controlar el stock y vender.'}
+                      action={!products.length && <Button icon={Plus} onClick={() => setProductModal({ product: null })}>Nuevo producto</Button>}
+                    />
+                  </div>
+                )}
+                columns={[
+                  {
+                    key: 'name',
+                    header: 'Producto',
+                    primary: true,
+                    render: (p) => (
+                      <span className="flex min-w-0 items-center gap-3">
+                        {p.image ? (
+                          <img src={cloudinaryThumb(p.image, 120)} alt="" className="h-10 w-10 shrink-0 rounded-lg border border-nexus-border bg-nexus-background object-cover" loading="lazy" />
+                        ) : (
+                          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-nexus-border bg-nexus-background text-nexus-text-muted"><Package size={18} aria-hidden="true" /></span>
+                        )}
+                        <span className="min-w-0">
+                          <span className="block truncate font-semibold text-nexus-text">{p.name}</span>
+                          <span className="block truncate text-xs text-nexus-text-muted">
+                            {[p.category, p.sku].filter(Boolean).join(' · ')}{p.type && p.type !== 'venta' ? ` · ${typeLabel(p.type)}` : ''}
+                          </span>
                         </span>
                       </span>
-                    </span>
-                  ),
-                },
-                {
-                  key: 'stock',
-                  header: 'Stock',
-                  render: (p) => (
-                    <span>
-                      <span className="nx-num font-semibold">{stockOf(p, scope, branches)} uds</span>
-                      {multi && scope === 'all' && (
-                        <span className="block text-xs text-nexus-text-muted nx-num">
-                          {opts.map((b) => `${b.name}: ${stockOf(p, b.key, branches)}`).join(' · ')}
-                        </span>
-                      )}
-                    </span>
-                  ),
-                },
-                { key: 'price', header: 'Precio', align: 'right', render: (p) => <span className="nx-num font-semibold text-nexus-primary">{p.type === 'insumo' ? '—' : money(p.price)}</span> },
-                {
-                  key: 'status',
-                  header: 'Estado',
-                  render: (p) => {
-                    const st = STOCK_STATUS[stockStatus(p, scope, branches)];
-                    return <Badge tone={st.tone}>{st.label}</Badge>;
+                    ),
                   },
-                },
-              ]}
-              actions={(p) => (
-                <>
-                  <IconButton icon={SlidersHorizontal} tone="primary" label={`Ajustar stock de ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
-                  {p.type !== 'venta' && activePros.length > 0 && <IconButton icon={UserCheck} label={`Entregar ${p.name} a un ${t('professional').toLowerCase()}`} onClick={() => setDeliveryModal({ productId: p.id })} />}
-                  {multi && <IconButton icon={ArrowLeftRight} label={`Traspasar ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'traspaso' })} />}
-                  <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
-                  <IconButton icon={Trash2} tone="danger" label={`Eliminar ${p.name}`} onClick={() => handleDelete(p)} />
-                </>
-              )}
-            />
-          )}
-          {!loadingProducts && products.length > 0 && (
-            <p className="text-xs text-nexus-text-muted nx-num">Valor del stock a precio de venta: {money(kpis.value)}</p>
-          )}
-        </div>
-      )}
+                  {
+                    key: 'stock',
+                    header: 'Stock',
+                    render: (p) => {
+                      const st = stockStatus(p, scope, branches);
+                      return (
+                        <span className="block">
+                          <span className="nx-num font-semibold text-nexus-text">{stockOf(p, scope, branches)} uds</span>
+                          {st !== 'ok' && <span className={`block text-xs ${st === 'out' ? 'text-nexus-error-text' : 'text-nexus-warning-text'}`}>{STOCK_STATUS[st].label}</span>}
+                          {multi && scope === 'all' && (
+                            <span className="block text-xs text-nexus-text-muted nx-num">{opts.map((b) => `${b.name}: ${stockOf(p, b.key, branches)}`).join(' · ')}</span>
+                          )}
+                        </span>
+                      );
+                    },
+                  },
+                  { key: 'price', header: 'Precio', align: 'right', render: (p) => <span className="nx-num">{p.type === 'insumo' ? '—' : money(p.price)}</span> },
+                  { key: 'value', header: 'Valor total', align: 'right', render: (p) => <span className="nx-num">{p.type === 'insumo' ? '—' : money(stockOf(p, scope, branches) * (Number(p.price) || 0))}</span> },
+                ]}
+                actions={(p) => {
+                  const have = stockOf(p, scope === 'all' ? 'all' : scope, branches);
+                  return (
+                    <span className="flex flex-wrap items-center justify-end gap-1.5">
+                      {isSellable(p) && <QuickChip icon={CheckCircle2} label="Vender" tone="success" disabled={have <= 0} onClick={() => setSaleModal({ productId: p.id })} />}
+                      {activePros.length > 0 && <QuickChip icon={Truck} label="Entregar" tone="warning" disabled={have <= 0} onClick={() => setDeliveryModal({ productId: p.id })} />}
+                      <QuickChip icon={RefreshCw} label="Reabastecer" tone="warning" onClick={() => setStockModal({ product: p, mode: 'entrada' })} />
+                      <IconButton icon={SlidersHorizontal} label={`Ajustar stock de ${p.name}`} onClick={() => setStockModal({ product: p, mode: 'salida' })} />
+                      <IconButton icon={Pencil} label={`Editar ${p.name}`} onClick={() => setProductModal({ product: p })} />
+                      <IconButton icon={Trash2} tone="danger" label={`Eliminar ${p.name}`} onClick={() => handleDelete(p)} />
+                    </span>
+                  );
+                }}
+              />
+            )}
+          </Panel>
 
-      {/* ───────────── VENTAS ───────────── */}
-      {tab === 'ventas' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Kpi icon={TrendingUp} label="Ventas del mes" value={summary.count} />
-            <Kpi icon={DollarSign} label="Cobrado" value={money(summary.income)} tone="success" />
-            <Kpi icon={Clock} label="Por cobrar" value={money(summary.pending)} tone="warning" />
-            <Kpi icon={CheckCircle2} label="Hoy" value={`${summary.todayCount} · ${money(summary.todayIncome)}`} />
-          </div>
+          <Panel
+            title="Resumen de ventas del mes"
+            icon={TrendingUp}
+            actions={<Input type="month" aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value || currentMonth())} className="nx-num h-9 w-40" />}
+          >
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex gap-6">
+                <div className="border-l-4 border-nexus-success pl-3">
+                  <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.income)}</p>
+                  <p className="text-xs text-nexus-text-secondary">Cobrado</p>
+                </div>
+                <div className="border-l border-nexus-border pl-6">
+                  <p className="nx-num text-2xl font-bold text-nexus-text">{money(summary.pending)}</p>
+                  <p className="text-xs text-nexus-text-secondary">Por cobrar</p>
+                </div>
+              </div>
+              <div className="flex flex-col gap-2 sm:flex-row">
+                <Button variant="secondary" icon={History} onClick={() => setSalesListOpen(true)}>
+                  Ver ventas{summary.count ? ` (${summary.count})` : ''}
+                </Button>
+                <Button icon={Plus} onClick={() => setSaleModal({ productId: '' })} disabled={!products.some(isSellable)}>Nueva venta</Button>
+              </div>
+            </div>
+          </Panel>
+        </Section>
 
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <Input type="month" aria-label="Mes" value={month} onChange={(e) => setMonth(e.target.value || currentMonth())} className="nx-num sm:w-48" />
-            <Button icon={Plus} onClick={() => setSaleOpen(true)} className="w-full sm:w-auto" disabled={!products.length}>Nueva venta</Button>
-          </div>
+        {/* ───────────── Columna derecha ───────────── */}
+        <Section title="Entregas y movimientos recientes">
+          <Panel
+            title={`Entregas a ${prosLabel.toLowerCase()}`}
+            actions={<Button size="sm" icon={Plus} onClick={() => setDeliveryModal({ productId: '' })} disabled={!canDeliver}>Entregar</Button>}
+          >
+            <div className="mb-3 flex items-center justify-between gap-3 rounded-xl border border-nexus-border bg-nexus-background px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-nexus-text">Cobrar insumos al {proLabel}</p>
+                <p className="text-xs text-nexus-text-muted">
+                  {chargeEnabled ? 'Se descuenta de sus comisiones al pagarlas.' : 'Las entregas son solo de control.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={chargeEnabled}
+                aria-label="Cobrar insumos entregados"
+                disabled={savingCharge}
+                onClick={toggleCharge}
+                className={`relative h-6 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full transition-colors disabled:opacity-60 ${chargeEnabled ? 'bg-nexus-primary' : 'bg-nexus-border'}`}
+              >
+                <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${chargeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
+              </button>
+            </div>
 
-          {loadingSales ? (
-            <LoadingState />
-          ) : (
+            {loadingDeliveries ? <LoadingState /> : durationRows.length === 0 ? (
+              <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${proLabel} y Nexus calcula cuánto le dura.`} />
+            ) : (
+              <ul className="space-y-2">
+                {durationRows.slice(0, RECENT_DURATIONS).map((r) => (
+                  <li key={r.id}>
+                    <button
+                      type="button"
+                      onClick={() => setDeliveriesList({ proId: r.proId, productId: r.productId })}
+                      className="flex w-full items-center justify-between gap-3 rounded-xl border border-nexus-border px-3 py-2.5 text-left text-sm hover:bg-nexus-surface-hover cursor-pointer"
+                    >
+                      <span className="min-w-0 text-nexus-text-secondary">
+                        <span className="font-semibold text-nexus-text">{r.proName}</span>
+                        {' · '}{r.productName}
+                        {' · '}<span className="nx-num">{toInt(r.stats?.deliveries)} {toInt(r.stats?.deliveries) === 1 ? 'entrega' : 'entregas'}</span>
+                        {' · '}Última: <span className="nx-num">{fmtDate(r.stats?.lastDate)}</span>
+                        {r.avg !== null && <> <span className="nx-num">(dura ≈ {fmtDays(r.avg)})</span></>}
+                      </span>
+                      <ChevronRight size={16} className="shrink-0 text-nexus-text-muted" aria-hidden="true" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {deliveries.length > 0 && (
+              <button type="button" onClick={() => setDeliveriesList({})} className="mt-3 text-sm font-medium text-nexus-primary hover:underline cursor-pointer">
+                Ver todas las entregas
+              </button>
+            )}
+          </Panel>
+
+          <Panel title="Movimientos recientes" icon={History}>
+            {loadingMov ? <LoadingState /> : (
+              <ResponsiveTable
+                rows={visibleMovements.slice(0, RECENT_MOVEMENTS)}
+                rowKey={(m) => m.id}
+                breakpoint="lg"
+                empty={<EmptyState icon={History} title="Sin movimientos todavía" description="Aquí aparecen ventas, entregas, compras, entradas y salidas." />}
+                columns={movementColumns}
+              />
+            )}
+            {visibleMovements.length > RECENT_MOVEMENTS && (
+              <button type="button" onClick={() => setMovementsOpen(true)} className="mt-3 text-sm font-medium text-nexus-primary hover:underline cursor-pointer">
+                Ver todos los movimientos
+              </button>
+            )}
+          </Panel>
+        </Section>
+      </div>
+
+      {/* ───────────── Listados completos ───────────── */}
+      {salesListOpen && (
+        <Modal onClose={() => setSalesListOpen(false)} size="xl" title={`Ventas de ${monthLabel(month)}`} description={`${summary.count} ${summary.count === 1 ? 'venta' : 'ventas'} · cobrado ${money(summary.income)}`}>
+          {loadingSales ? <LoadingState /> : (
             <ResponsiveTable
               rows={visibleSales}
               rowKey={(s) => s.id}
               breakpoint="lg"
-              empty={(
-                <div className="rounded-xl border border-nexus-border bg-nexus-surface">
-                  <EmptyState icon={TrendingUp} title="No hay ventas en este mes" description={products.length ? 'Registra una venta con el botón "Nueva venta".' : 'Primero registra productos en la pestaña Stock.'} />
-                </div>
-              )}
+              empty={<EmptyState icon={TrendingUp} title="No hay ventas en este mes" />}
               columns={[
                 {
                   key: 'client',
                   header: t('client'),
                   primary: true,
-                  render: (s) => (
-                    <span className={`font-semibold ${s.status === 'void' ? 'text-nexus-text-muted line-through' : 'text-nexus-text'}`}>{s.clientName || `${t('client')} general`}</span>
-                  ),
+                  render: (s) => <span className={`font-semibold ${s.status === 'void' ? 'text-nexus-text-muted line-through' : 'text-nexus-text'}`}>{s.clientName || `${t('client')} general`}</span>,
                 },
                 { key: 'date', header: 'Fecha', render: (s) => <span className="nx-num">{fmtDate(s.date)}</span> },
                 {
@@ -450,133 +709,51 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
               ))}
             />
           )}
-        </div>
+        </Modal>
       )}
 
-      {/* ───────────── ENTREGAS ───────────── */}
-      {tab === 'entregas' && (
-        <div className="space-y-5">
-          <div className="flex flex-col gap-3 rounded-xl border border-nexus-border bg-nexus-surface p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="min-w-0">
-              <p className="text-sm font-semibold text-nexus-text">Cobrar insumos al {t('professional').toLowerCase()}</p>
-              <p className="text-xs text-nexus-text-muted">
-                {chargeEnabled ? 'Lo entregado se descuenta de sus comisiones al pagarlas.' : 'Las entregas son solo de control.'}
-              </p>
-            </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={chargeEnabled}
-              aria-label="Cobrar insumos entregados"
-              disabled={savingCharge}
-              onClick={toggleCharge}
-              className={`relative h-6 w-11 shrink-0 cursor-pointer overflow-hidden rounded-full transition-colors disabled:opacity-60 ${chargeEnabled ? 'bg-nexus-primary' : 'bg-nexus-border'}`}
-            >
-              <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200 ${chargeEnabled ? 'translate-x-5' : 'translate-x-0'}`} />
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <Select aria-label={t('professional')} value={proFilter} onChange={(e) => setProFilter(e.target.value)} className="sm:w-60">
-              <option value="all">Todos</option>
-              {activePros.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-            </Select>
-            <Button icon={UserCheck} onClick={() => setDeliveryModal({ productId: '' })} disabled={!products.length || !activePros.length} className="w-full sm:w-auto">
-              Entregar a {t('professional').toLowerCase()}
-            </Button>
-          </div>
-
-          {chargeEnabled && pendingCharges > 0 && (
-            <p className="text-sm text-nexus-text-secondary">Por descontar de comisiones: <span className="nx-num font-semibold text-nexus-text">{money(pendingCharges)}</span></p>
-          )}
-
-          {durationRows.length > 0 && (
-            <section className="space-y-2">
-              <h3 className="text-sm font-semibold text-nexus-text">Cuánto les dura</h3>
-              <ResponsiveTable
-                rows={durationRows}
-                rowKey={(r) => r.id}
-                breakpoint="lg"
-                columns={[
-                  { key: 'pro', header: t('professional'), primary: true, render: (r) => <span className="font-semibold text-nexus-text">{r.proName}</span> },
-                  { key: 'product', header: 'Producto', render: (r) => r.productName },
-                  { key: 'count', header: 'Entregas', align: 'right', render: (r) => <span className="nx-num">{toInt(r.stats?.deliveries)}</span> },
-                  { key: 'last', header: 'Última', render: (r) => <span className="nx-num">{fmtDate(r.stats?.lastDate)}</span> },
-                  { key: 'avg', header: 'Dura por unidad', align: 'right', render: (r) => <span className="nx-num font-semibold text-nexus-text">{r.avg === null ? 'Falta otra entrega' : `≈ ${fmtDays(r.avg)}`}</span> },
-                ]}
-              />
-            </section>
-          )}
-
-          <section className="space-y-2">
-            <h3 className="text-sm font-semibold text-nexus-text">Historial</h3>
-            {loadingDeliveries ? <LoadingState /> : (
-              <ResponsiveTable
-                rows={visibleDeliveries}
-                rowKey={(d) => d.id}
-                breakpoint="lg"
-                mobileActions="bottom"
-                empty={(
-                  <div className="rounded-xl border border-nexus-border bg-nexus-surface">
-                    <EmptyState icon={UserCheck} title="Sin entregas todavía" description={`Registra lo que le das a cada ${t('professional').toLowerCase()} y Nexus calcula cuánto le dura.`} />
-                  </div>
-                )}
-                columns={[
-                  { key: 'pro', header: t('professional'), primary: true, render: (d) => <span className="font-semibold text-nexus-text">{d.professionalName || proName[d.professionalId] || '—'}</span> },
-                  { key: 'product', header: 'Producto', render: (d) => <span>{d.productName} ×{Math.abs(Number(d.qty) || 0)}</span> },
-                  { key: 'date', header: 'Fecha', render: (d) => <span className="nx-num">{fmtDate(d.date)}</span> },
-                  ...(multi ? [{ key: 'branch', header: 'Sucursal', render: (d) => d.branchName || '—' }] : []),
-                  {
-                    key: 'prev',
-                    header: 'La anterior duró',
-                    align: 'right',
-                    render: (d) => <span className="nx-num">{d.daysSincePrevious === null || d.daysSincePrevious === undefined ? '—' : `${fmtDays(d.daysSincePrevious)}${Number(d.prevQty) > 1 ? ` (${d.prevQty} uds)` : ''}`}</span>,
-                  },
-                  { key: 'charge', header: 'Cobro', align: 'right', render: chargeBadge },
-                ]}
-                actions={(d) => (chargeRemaining(d) > 0 ? (
-                  <IconButton icon={Ban} tone="danger" label="Anular cobro" onClick={() => handleWaive(d)} />
-                ) : null)}
-              />
-            )}
-          </section>
-        </div>
-      )}
-
-      {/* ───────────── MOVIMIENTOS ───────────── */}
-      {tab === 'movimientos' && (
-        loadingMov ? <LoadingState /> : (
-          <ResponsiveTable
-            rows={visibleMovements}
-            rowKey={(m) => m.id}
-            breakpoint="lg"
-            empty={(
-              <div className="rounded-xl border border-nexus-border bg-nexus-surface">
-                <EmptyState icon={History} title="Sin movimientos todavía" description="Aquí aparecen compras, entradas, salidas, traspasos y ventas." />
-              </div>
-            )}
-            columns={[
-              { key: 'product', header: 'Producto', primary: true, render: (m) => <span className="font-semibold text-nexus-text">{m.productName || '—'}</span> },
-              { key: 'when', header: 'Fecha', render: (m) => <span className="nx-num">{fmtTs(m.createdAt)}</span> },
-              { key: 'type', header: 'Tipo', render: (m) => MOVEMENT_LABELS[m.type] || m.type },
-              ...(multi ? [{ key: 'branch', header: 'Sucursal', render: (m) => (m.type === 'traspaso' ? `${m.branchName} → ${m.toBranchName}` : m.branchName || '—') }] : []),
-              {
-                key: 'qty',
-                header: 'Cambio',
-                align: 'right',
-                render: (m) => {
-                  const n = Number(m.qty) || 0;
-                  const shown = m.type === 'traspaso' ? `${n}` : `${n > 0 ? '+' : ''}${n}`;
-                  return <span className={`nx-num font-semibold ${m.type === 'traspaso' ? 'text-nexus-text' : n < 0 ? 'text-nexus-error-text' : 'text-nexus-success-text'}`}>{shown}</span>;
+      {deliveriesList && (() => {
+        const list = scopedDeliveries.filter((d) => (!deliveriesList.proId || d.professionalId === deliveriesList.proId) && (!deliveriesList.productId || d.productId === deliveriesList.productId));
+        const row = deliveriesList.proId && deliveriesList.productId ? durationRows.find((r) => r.proId === deliveriesList.proId && r.productId === deliveriesList.productId) : null;
+        return (
+          <Modal
+            onClose={() => setDeliveriesList(null)}
+            size="xl"
+            title={row ? `${row.proName} · ${row.productName}` : 'Entregas'}
+            description={row ? (row.avg !== null ? `En promedio le dura ${fmtDays(row.avg)} por unidad.` : 'Falta otra entrega para calcular cuánto le dura.') : `Todas las entregas a ${prosLabel.toLowerCase()}.`}
+          >
+            <ResponsiveTable
+              rows={list}
+              rowKey={(d) => d.id}
+              breakpoint="lg"
+              mobileActions="bottom"
+              empty={<EmptyState icon={UserCheck} title="Sin entregas" />}
+              columns={[
+                { key: 'pro', header: t('professional'), primary: true, render: (d) => <span className="font-semibold text-nexus-text">{d.professionalName || proName[d.professionalId] || '—'}</span> },
+                { key: 'product', header: 'Producto', render: (d) => <span>{d.productName} ×{Math.abs(Number(d.qty) || 0)}</span> },
+                { key: 'date', header: 'Fecha', render: (d) => <span className="nx-num">{fmtDate(d.date)}</span> },
+                ...(multi ? [{ key: 'branch', header: 'Sucursal', render: (d) => d.branchName || '—' }] : []),
+                {
+                  key: 'prev',
+                  header: 'La anterior duró',
+                  align: 'right',
+                  render: (d) => <span className="nx-num">{d.daysSincePrevious === null || d.daysSincePrevious === undefined ? '—' : `${fmtDays(d.daysSincePrevious)}${Number(d.prevQty) > 1 ? ` (${d.prevQty} uds)` : ''}`}</span>,
                 },
-              },
-              { key: 'after', header: 'Quedó', align: 'right', render: (m) => <span className="nx-num">{m.after ?? '—'}</span> },
-              { key: 'reason', header: 'Motivo', render: (m) => <span className="text-nexus-text-secondary">{m.type === 'entrega' ? `A ${m.professionalName || '—'}${m.reason ? ` · ${m.reason}` : ''}` : m.reason || (m.saleId ? 'Venta' : '—')}</span> },
-            ]}
-          />
-        )
+                { key: 'charge', header: 'Cobro', align: 'right', render: chargeBadge },
+              ]}
+              actions={(d) => (chargeRemaining(d) > 0 ? <IconButton icon={Ban} tone="danger" label="Anular cobro" onClick={() => handleWaive(d)} /> : null)}
+            />
+          </Modal>
+        );
+      })()}
+
+      {movementsOpen && (
+        <Modal onClose={() => setMovementsOpen(false)} size="xl" title="Movimientos" description="Los últimos 100 movimientos de stock.">
+          <ResponsiveTable rows={visibleMovements} rowKey={(m) => m.id} breakpoint="lg" columns={movementColumns} />
+        </Modal>
       )}
 
+      {/* ───────────── Formularios ───────────── */}
       {productModal && (
         <ProductModal
           negocioId={negocioId}
@@ -601,7 +778,7 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           onToast={onToast}
         />
       )}
-      {saleOpen && (
+      {saleModal && (
         <SaleModal
           negocioId={negocioId}
           products={products}
@@ -610,8 +787,9 @@ export default function InventoryPage({ negocioId, branches = [], clients = [], 
           paymentMethods={businessSettings?.paymentMethods || []}
           professionals={activePros}
           initialBranch={scope === 'all' ? null : scope}
+          initialProductId={saleModal.productId}
           uid={uid}
-          onClose={() => setSaleOpen(false)}
+          onClose={() => setSaleModal(null)}
           onToast={onToast}
         />
       )}

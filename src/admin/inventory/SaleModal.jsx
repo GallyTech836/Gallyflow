@@ -8,7 +8,7 @@ import { createSale } from './inventoryApi';
 const emptyRow = () => ({ productId: '', qty: 1, price: '' });
 
 /** Registrar una venta de productos. Descuenta el stock de la sucursal elegida. */
-export default function SaleModal({ negocioId, products = [], branches = [], clients = [], professionals = [], paymentMethods = [], initialBranch = null, uid, onClose, onToast }) {
+export default function SaleModal({ negocioId, products = [], branches = [], clients = [], professionals = [], paymentMethods = [], initialBranch = null, initialProductId = '', uid, onClose, onToast }) {
   const { t } = useBusinessTerms();
   const opts = useMemo(() => branchOptions(branches), [branches]);
   const multi = opts.length > 1;
@@ -16,7 +16,7 @@ export default function SaleModal({ negocioId, products = [], branches = [], cli
   const [date, setDate] = useState(todayLocal());
   const [clientId, setClientId] = useState('');
   const [sellerId, setSellerId] = useState('');
-  const [rows, setRows] = useState([emptyRow()]);
+  const [rows, setRows] = useState(() => [{ ...emptyRow(), productId: initialProductId || '' }]);
   const methods = paymentMethods.length ? paymentMethods : ['Efectivo'];
   const [paymentMethod, setPaymentMethod] = useState(methods[0]);
   const [status, setStatus] = useState('paid');
