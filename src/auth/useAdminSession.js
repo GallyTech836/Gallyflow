@@ -12,6 +12,15 @@ import { getSessionId, setSessionId, sessionEndMessage, consumeFreshLogin } from
 import { restoreDecision, startDecision } from '../shared/session/sessionRules';
 import { startAdminSession, checkSession } from '../shared/session/sessionApi';
 import { useSessionGuard } from '../shared/session/useSessionGuard';
+import { unregisterThisDevice } from '../shared/notifications/useNotifications';
+
+// Cierre de sesión sin pasar por el botón "Salir" (vencida, cerrada desde
+// otro dispositivo, límite de sesiones): también quita este dispositivo de
+// las notificaciones de esa cuenta.
+async function signOutAndRelease() {
+  await unregisterThisDevice(auth.currentUser?.uid);
+  await signOut(auth);
+}
 
 export function useAdminSession(user) {
   const [state, setState] = useState({ status: 'idle', sessions: [], message: '' });
@@ -33,7 +42,7 @@ export function useAdminSession(user) {
         if (d === 'ready' || d === 'keep') return ready(); // 'keep': el guard reintenta
         if (d === 'end') {
           setSessionId(null);
-          await signOut(auth);
+          await signOutAndRelease();
           return setState({ status: 'idle', sessions: [], message: sessionEndMessage(c.data.code) });
         }
         // 'renew': el servidor no la reconoce; se abre una nueva.
@@ -45,7 +54,7 @@ export function useAdminSession(user) {
     const d = startDecision(r);
     if (d === 'limit') return setState({ status: 'limit', sessions: r.data.sessions || [], message: '' });
     if (d === 'signout') {
-      await signOut(auth);
+      await signOutAndRelease();
       return setState({ status: 'idle', sessions: [], message: 'No se pudo validar tu cuenta. Ingresa de nuevo.' });
     }
     ready(); // 'ready', o 'retry': no bloquear (la sesión se abre en el próximo intento)
@@ -57,14 +66,14 @@ export function useAdminSession(user) {
   }, [user, start]);
 
   const cancel = useCallback(async () => {
-    await signOut(auth);
+    await signOutAndRelease();
     setState({ status: 'idle', sessions: [], message: '' });
   }, []);
 
   // Si la sesión se cierra desde otro dispositivo o vence: salir.
   useSessionGuard(state.status === 'ready' && !!user && !!getSessionId(), async (code) => {
     setSessionId(null);
-    await signOut(auth);
+    await signOutAndRelease();
     setState({ status: 'idle', sessions: [], message: sessionEndMessage(code) });
   });
 

@@ -56,6 +56,17 @@ describe('dispositivos', () => {
     assert.deepEqual(await ids(), ['staff:nuevo']);
   });
 
+  test('un dispositivo usado con otra cuenta se le quita a esa cuenta', async () => {
+    await db.collection('negocios').doc('otro').set({ adminUid: 'a2' });
+    await db.collection('negocios').doc('neg').set({ adminUid: 'a1' });
+    await db.collection('usuarios').doc('a2').set({ rol: 'admin', negocioId: 'otro', oneSignalId: 'cel', oneSignalIds: ['pc', 'cel'] });
+    await registerDevice({ uid: 'a1', rol: 'admin', negocioId: 'neg', oneSignalId: 'cel', actor: { verified: true, uid: 'a1' } });
+    const a2 = (await db.collection('usuarios').doc('a2').get()).data();
+    assert.deepEqual(a2.oneSignalIds, ['pc']);
+    assert.equal(a2.oneSignalId, 'pc');
+    assert.deepEqual((await db.collection('usuarios').doc('a1').get()).data().oneSignalIds, ['cel']);
+  });
+
   test('el admin no puede registrar un dispositivo staff', async () => {
     await assert.rejects(
       registerDevice({ uid: 'a1', rol: 'admin', negocioId: 'neg', oneSignalId: 'staff:x', actor: { verified: true, uid: 'a1' } }),

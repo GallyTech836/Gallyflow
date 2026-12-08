@@ -42,6 +42,30 @@ export function removeDeviceId(user, removedId) {
   return { oneSignalIds: ids, oneSignalId: ids.length ? ids[ids.length - 1] : null };
 }
 
+// Un navegador tiene un solo oneSignalId para todo el dominio. Si antes se
+// usó con otra cuenta (otro negocio u otro profesional), ese usuario lo sigue
+// teniendo y le llegarían sus avisos a este dispositivo. Al registrarlo para
+// `uid`, se quita de cualquier otro usuario. Si falla, no bloquea el registro.
+export async function releaseDeviceFromOthers(oneSignalId, uid) {
+  try {
+    const usuarios = db.collection('usuarios');
+    const [porLista, porPrincipal] = await Promise.all([
+      usuarios.where('oneSignalIds', 'array-contains', oneSignalId).get(),
+      usuarios.where('oneSignalId', '==', oneSignalId).get(),
+    ]);
+    const otros = new Map();
+    for (const d of [...porLista.docs, ...porPrincipal.docs]) {
+      if (d.id !== uid) otros.set(d.id, d);
+    }
+    await Promise.all([...otros.values()].map((d) => d.ref.update(removeDeviceId(d.data(), oneSignalId))));
+    if (otros.size) {
+      logger.info('[deviceRegistrationService] Dispositivo quitado de ' + otros.size + ' cuenta(s) anterior(es)');
+    }
+  } catch (err) {
+    logger.warn('[deviceRegistrationService] No se pudo liberar el dispositivo de otras cuentas: ' + err.message);
+  }
+}
+
 function httpError(status, message) {
   const err = new Error(message);
   err.status = status;
@@ -87,6 +111,7 @@ export async function registerDevice({ uid, rol, negocioId, oneSignalId, actor }
     throw httpError(400, 'Rol inválido.');
   }
 
+  await releaseDeviceFromOthers(oneSignalId, uid);
   logger.info('[deviceRegistrationService] Dispositivo registrado (' + rol + ', negocio=' + negocioId + ')');
   return { registered: true };
 }
