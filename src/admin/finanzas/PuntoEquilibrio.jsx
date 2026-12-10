@@ -13,17 +13,21 @@ export default function PuntoEquilibrio({ financeToken = null, onFinanceExpired,
   const [data, setData] = useState(null);
   const [hidden, setHidden] = useState(false);
   const [showCalc, setShowCalc] = useState(false);
+  const [error, setError] = useState(null);
+  const [intento, setIntento] = useState(0);
 
   useEffect(() => {
     let vivo = true;
+    setError(null);
     getEquilibrio(financeToken).then((r) => {
       if (!vivo) return;
       if (r.status === 401) { onFinanceExpired?.(); return; }
-      if (!r.ok) { setHidden(true); return; } // sin backend nuevo o sin permiso: no se muestra
+      if (r.status === 403 || r.status === 404) { setHidden(true); return; } // sin permiso o plan sin Finanzas: no se muestra
+      if (!r.ok) { setError(r.data?.error || (r.status ? `Error ${r.status}` : 'Sin conexión con el servidor')); return; }
       setData(r.data);
     });
     return () => { vivo = false; };
-  }, [financeToken, onFinanceExpired]);
+  }, [financeToken, onFinanceExpired, intento]);
 
   if (hidden) return null;
 
@@ -37,6 +41,16 @@ export default function PuntoEquilibrio({ financeToken = null, onFinanceExpired,
       {badge}
     </div>
   );
+
+  if (error && !data) {
+    return (
+      <Card>
+        {header(null)}
+        <p className="mt-2 text-sm text-nexus-text-secondary">No se pudo calcular ahora ({error}).</p>
+        <Button variant="secondary" size="sm" className="mt-3" onClick={() => setIntento((n) => n + 1)}>Reintentar</Button>
+      </Card>
+    );
+  }
 
   if (!data) {
     return <Card>{header(null)}<div className="mt-3 h-16 animate-pulse rounded-lg bg-nexus-surface-hover" /></Card>;

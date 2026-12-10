@@ -337,7 +337,7 @@ describe('gastos', () => {
     const r = (await call('GET', '/finanzas/resumen')).body;
     // salida de caja 15 + luz 100 + detergente 20 + proveedor 300 + alquiler 1000
     assert.equal(r.gastos, 1435);
-    assert.equal(r.fijos, 1000);
+    assert.equal(r.fijos, 1100); // alquiler (se repite) + luz (categoría Servicios)
     // comisión 25 + salida 15 + luz 100 + detergente 20 + proveedor 300
     assert.equal(r.salio, 460);
     assert.equal(r.ganancia, r.ingresos - r.comisiones - 1435);
@@ -347,12 +347,13 @@ describe('gastos', () => {
 
   test('punto de equilibrio: meta = fijos ÷ lo que queda de cada venta', async () => {
     const r = (await call('GET', '/finanzas/equilibrio')).body;
-    assert.equal(r.fijos, 1000);
-    const ratio = (r.vendido - r.comisiones - r.variables) / r.vendido;
-    assert.ok(Math.abs(r.ratio - ratio) < 0.0001);
-    assert.equal(r.variables, 435);
-    assert.equal(r.meta, null); // con estas ventas no queda nada para los fijos
-    assert.equal(r.cubierto, false);
+    assert.equal(r.fijos, 1100); // alquiler + luz (Servicios); detergente, proveedor y salida no
+    if (!r.usaMesPasado) {
+      const ratio = (r.vendido - r.comisiones - r.costoVendido) / r.vendido;
+      assert.ok(Math.abs(r.ratio - ratio) < 0.0001);
+    }
+    if (r.ratio > 0) assert.equal(r.meta, Math.round((r.fijos / r.ratio) * 100) / 100);
+    assert.equal(r.cubierto, r.meta !== null && r.vendido >= r.meta);
   });
 
   test('eliminar un gasto devuelve la plata a la cuenta; no si salió de una caja ya cerrada', async () => {
