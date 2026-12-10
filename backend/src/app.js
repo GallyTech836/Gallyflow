@@ -19,6 +19,7 @@ import anticiposRoutes from '../routes/anticipos.routes.js';
 import serviciosRegistradosRoutes from '../routes/serviciosRegistrados.routes.js';
 import subscriptionNoticeRoutes from '../routes/subscriptionNotice.routes.js';
 import registroRoutes from '../routes/registro.routes.js';
+import { modoAhorroMiddleware } from '../utils/modoAhorro.js';
 import mcpRoutes from '../routes/mcp.routes.js';
 
 
@@ -52,6 +53,7 @@ app.use(express.json({
   verify: (req, res, buf) => { req.rawBody = buf; },
 }));
 
+app.use(modoAhorroMiddleware);
 app.use('/api/superadmin', superadminRoutes);
 app.use('/api', notificationsRoutes);
 app.use('/api', appointmentsRoutes);

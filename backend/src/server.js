@@ -6,6 +6,7 @@ import { startReceiptCleanup } from '../services/media/receiptCleanup.js';
 import { maybeRunLegacyPasswordMigration } from '../services/staff/legacyPasswordMigration.js';
 import { startInboxSweeper } from '../services/whatsapp/inboundQueue.js';
 import { startDeletionSweeper } from '../services/negocios/deleteNegocio.js';
+import { modoAhorro } from '../utils/modoAhorro.js';
 
 const PORT = process.env.PORT || 3000;
 
@@ -16,14 +17,16 @@ process.on('unhandledRejection', (err) => {
 
 app.listen(PORT, () => {
   logger.info(`GallyFlow backend escuchando en el puerto ${PORT}`);
-  startReminderScheduler();
+  const ahorro = modoAhorro();
+  if (ahorro) logger.warn('[server] MODO AHORRO activo: sin recordatorios ni limpiezas; Finanzas y resumen de caja pausados.');
+  if (!ahorro) startReminderScheduler();
   // Anticipos por QR: cancela y avisa apenas vence el tiempo para pagar.
   startAnticipoSweeper();
-  startReceiptCleanup();
+  if (!ahorro) startReceiptCleanup();
   // Solo si existe MIGRATE_LEGACY_PASSWORDS en Railway (dry / apply).
   maybeRunLegacyPasswordMigration();
   // Cola de WhatsApp: retoma mensajes pendientes (reinicio, otra instancia).
   startInboxSweeper();
   // Negocios con borrado programado desde Super Admin: revisa cada hora.
-  startDeletionSweeper();
+  if (!ahorro) startDeletionSweeper();
 });

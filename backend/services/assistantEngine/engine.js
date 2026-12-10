@@ -35,6 +35,7 @@ import { crearVoz, aplicarVoz } from './personalidad.js';
 import { findClosure, findSpecialHours, isClosedOn } from '../appointments/closedDays.js';
 import { activeFields, askFor, cleanFieldValue, validateIntake, formatIntakeValue } from '../bookingForms/bookingFormModel.js';
 import { guardarFotoDeWhatsApp, puedeDescargar } from '../media/intakePhoto.js';
+import { modoAhorro } from '../../utils/modoAhorro.js';
 import { guardarComprobante, esComprobante } from '../media/receiptFile.js';
 
 const SERVICE_DURATION_DEFAULT = 30;
@@ -396,7 +397,7 @@ const diaCache = new Map();
 async function leerDia(negocioId, fecha) {
   const key = `${negocioId}|${fecha}`;
   const hit = diaCache.get(key);
-  if (hit && Date.now() - hit.at < DIA_TTL_MS) return hit;
+  if (hit && Date.now() - hit.at < (modoAhorro() ? 90 * 1000 : DIA_TTL_MS)) return hit;
   const negocioRef = db.collection('negocios').doc(negocioId);
   const [citasSnap, bloqueosSnap] = await Promise.all([
     negocioRef.collection('citas').where('date', '==', fecha).get(),

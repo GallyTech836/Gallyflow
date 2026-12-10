@@ -16,6 +16,7 @@ import { upsertClientFromPhone } from './clientRecord.js';
 import { PENDING_ID } from './pendingModel.js';
 import { resolveBookingForm, validateIntake } from '../bookingForms/bookingFormModel.js';
 import { getAnticipoConfig, expireHolds } from '../anticipos/anticipoService.js';
+import { modoAhorro } from '../../utils/modoAhorro.js';
 import { holdExpired } from '../anticipos/anticipoModel.js';
 
 const TZ = process.env.APP_TIMEZONE || 'America/La_Paz';
@@ -126,6 +127,7 @@ export function promoDeMartes(date) {
 // (Admin, WhatsApp) aparecen en 20 s como mucho, y createPublicBooking igual
 // revisa dentro de una transacción, así que no hay dobles reservas.
 const BUSY_TTL_MS = 20 * 1000;
+const busyTtl = () => (modoAhorro() ? 90 * 1000 : BUSY_TTL_MS);
 const busyCache = new Map();
 export function olvidarOcupados(negocioId, date) { busyCache.delete(`${negocioId}|${date}`); }
 
@@ -135,7 +137,7 @@ export async function listBusyAppointments(negocioId, date) {
   }
   const key = `${negocioId}|${date}`;
   const hit = busyCache.get(key);
-  if (hit && Date.now() - hit.at < BUSY_TTL_MS) return hit.data;
+  if (hit && Date.now() - hit.at < busyTtl()) return hit.data;
   const data = await leerOcupados(negocioId, date);
   busyCache.set(key, { at: Date.now(), data });
   if (busyCache.size > 1000) busyCache.delete(busyCache.keys().next().value);
