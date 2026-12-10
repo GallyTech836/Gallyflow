@@ -1,7 +1,8 @@
 // PuntoEquilibrio.jsx — Analítica: cuánto hay que vender este mes para cubrir
-// los gastos fijos (los que se repiten cada mes en Finanzas › Gastos).
-// Meta = gastos fijos ÷ lo que queda de cada venta después de comisiones y
-// otros gastos. Lo calcula el backend (/api/finanzas/equilibrio).
+// los gastos fijos (los que se repiten cada mes, más Alquiler, Sueldos y
+// Servicios). Meta = gastos fijos ÷ lo que queda de cada venta después de
+// comisiones y costo de los productos vendidos. Lo calcula el backend
+// (/api/finanzas/equilibrio). Siempre es el mes en curso, no sigue al selector.
 
 import { useEffect, useState } from 'react';
 import { Card, Badge, Button } from '../../shared/ui';
@@ -26,10 +27,11 @@ export default function PuntoEquilibrio({ financeToken = null, onFinanceExpired,
 
   if (hidden) return null;
 
+  const mes = data?.label ? data.label.charAt(0).toUpperCase() + data.label.slice(1) : '';
   const header = (badge) => (
     <div className="mb-1 flex flex-wrap items-start justify-between gap-3">
       <div>
-        <h3 className="text-base font-semibold text-nexus-text">Punto de equilibrio</h3>
+        <h3 className="text-base font-semibold text-nexus-text">Punto de equilibrio{mes ? ` · ${mes}` : ''}</h3>
         <p className="text-sm text-nexus-text-secondary">Cuánto vender en el mes para no perder.</p>
       </div>
       {badge}
@@ -50,14 +52,15 @@ export default function PuntoEquilibrio({ financeToken = null, onFinanceExpired,
     );
   }
 
-  const { vendido, meta, fijos, ratio, cubierto, daysLeft } = data;
+  const { vendido, meta, fijos, ratio, cubierto, daysLeft, comisiones = 0, costoVendido = 0 } = data;
   const sinMargen = meta === null;
   const escala = Math.max(meta ? meta * 1.2 : 0, vendido, 1);
   const fillW = Math.min(100, (vendido / escala) * 100);
   const markL = meta ? Math.min(100, (meta / escala) * 100) : null;
   const falta = meta ? Math.max(0, meta - vendido) : 0;
   const per100 = ratio !== null ? (ratio * 100).toFixed(2).replace('.', ',') : null;
-  const usoMesPasado = vendido === 0 && ratio !== null;
+  const usoMesPasado = !!data.usaMesPasado;
+  const queda = Math.round((vendido - comisiones - costoVendido) * 100) / 100;
 
   let estado;
   if (sinMargen) {
@@ -106,12 +109,20 @@ export default function PuntoEquilibrio({ financeToken = null, onFinanceExpired,
       </div>
       {showCalc && ratio !== null && (
         <div className="mt-3 flex max-w-md flex-col gap-1.5 rounded-lg border border-nexus-border bg-nexus-background p-3 text-sm">
+          {!usoMesPasado && (
+            <>
+              <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">Vendido</span><span className="nx-num font-semibold text-nexus-text">{bs(vendido)}</span></div>
+              <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">− Comisiones</span><span className="nx-num font-semibold text-nexus-text">{bs(comisiones)}</span></div>
+              {costoVendido > 0 && <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">− Costo de productos vendidos</span><span className="nx-num font-semibold text-nexus-text">{bs(costoVendido)}</span></div>}
+              <div className="flex justify-between gap-3 border-b border-nexus-border pb-1.5"><span className="text-nexus-text-secondary">= Te queda para gastos fijos</span><span className="nx-num font-semibold text-nexus-text">{bs(queda)}</span></div>
+            </>
+          )}
+          <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">De cada Bs 100 vendidos quedan</span><span className="nx-num font-semibold text-nexus-text">Bs {per100}</span></div>
           <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">Gastos fijos del mes</span><span className="nx-num font-semibold text-nexus-text">{bs(fijos)}</span></div>
-          <div className="flex justify-between gap-3"><span className="text-nexus-text-secondary">De cada Bs 100 vendidos te quedan</span><span className="nx-num font-semibold text-nexus-text">Bs {per100}</span></div>
           {meta && (
             <div className="flex justify-between gap-3 border-t border-nexus-border pt-1.5"><span className="font-semibold text-nexus-text">Meta ({bs(fijos)} ÷ {ratio.toFixed(3).replace('.', ',')})</span><span className="nx-num font-semibold text-nexus-text">{bs(meta)}</span></div>
           )}
-          {usoMesPasado && <p className="text-xs text-nexus-text-muted">Sin ventas este mes: usa las del mes pasado.</p>}
+          {usoMesPasado && <p className="text-xs text-nexus-text-muted">Todavía hay pocos datos este mes: usa el margen del mes pasado.</p>}
         </div>
       )}
     </Card>

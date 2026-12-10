@@ -28,14 +28,14 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '../../config/firebase.js';
 import { checkCapability } from '../capabilities/capabilityService.js';
 import { branchOptions, stockOf, toInt, dropsLegacyGeneral, GENERAL_KEY } from '../inventory/stockModel.js';
-import { isCashMethod, isRealPaymentMethod, round2, toMillis, localDateKey, localDayStartMillis } from '../cash/cashModel.js';
+import { isCashMethod, isRealPaymentMethod, round2, toMillis, localDateKey, localDayStartMillis, citaEsCobro } from '../cash/cashModel.js';
 import { getCurrentCash } from '../cash/cashService.js';
 import { calcularResumen } from '../finance/financeData.js';
 import {
   ACCOUNT_TYPES, TYPE_LABELS, UNASSIGNED, methodKey, cajaAccountId, cashScopes, cajaAccountName,
   buildFlows, computeBalances, monthTotals, buildHistory, monthKeyOf, shiftMonth, isValidMonth,
   monthDays, monthLabel, monthShort, parseMoney, cleanName,
-  GASTO_CATEGORIES, dueFor, fijoGastoId, gastoStatus, breakEven, dayLabel,
+  GASTO_CATEGORIES, dueFor, fijoGastoId, gastoStatus, breakEven, marginRatio, dayLabel,
 } from './finanzasModel.js';
 
 const TZ = process.env.APP_TIMEZONE || 'America/La_Paz';
@@ -54,7 +54,8 @@ const movsCol = (id) => negRef(id).collection('finanzasMovimientos');
 const mesesCol = (id) => negRef(id).collection('finanzasMeses');
 const gastosCol = (id) => negRef(id).collection('finanzasGastos');
 const fijosCol = (id) => negRef(id).collection('finanzasFijos');
-const CACHE_VERSION = 3; // 3: anticipos retenidos en los ingresos
+const CACHE_VERSION = 4; // 3: anticipos retenidos en los ingresos · 4: comisiones solo de cobros + productos, costo vendido, fijos por categoría
+const EQUILIBRIO_MIN_DIAS = 7; // antes de este día, el margen del mes pasado (pocos datos todavía)
 
 const nowIso = () => new Date().toISOString();
 const actorInfo = (actor) => ({ uid: actor?.uid || null, email: actor?.email || null });
@@ -382,14 +383,19 @@ async function readMonth(negocioId, ym) {
 
 async function readStaff(negocioId) {
   const n = negRef(negocioId);
-  const [b, s] = await Promise.all([n.collection('profesionales').get(), n.collection('servicios').get()]);
-  return { barbers: b.docs.map((d) => ({ id: d.id, ...d.data() })), servicios: s.docs.map((d) => ({ id: d.id, ...d.data() })) };
+  const [b, s, p] = await Promise.all([n.collection('profesionales').get(), n.collection('servicios').get(), n.collection('productos').get()]);
+  const productCosts = {};
+  for (const d of p.docs) { const c = Number(d.data().cost); if (d.data().cost !== null && d.data().cost !== undefined && d.data().cost !== '' && Number.isFinite(c)) productCosts[d.id] = c; }
+  return { barbers: b.docs.map((d) => ({ id: d.id, ...d.data() })), servicios: s.docs.map((d) => ({ id: d.id, ...d.data() })), productCosts };
 }
 
 async function totalsOf(negocioId, ym, staff, data = null) {
   const d = data || await readMonth(negocioId, ym);
-  const { comisionGenerada } = calcularResumen(d.citas, staff.barbers, staff.servicios);
-  return monthTotals({ ...d, comisionesGeneradas: comisionGenerada, tz: TZ });
+  // Comisión solo de las citas que cuentan como ingreso (cobradas con método real):
+  // una cita finalizada sin método no suma ingreso, así que tampoco su comisión.
+  const cobradas = d.citas.filter(citaEsCobro);
+  const { comisionGenerada } = calcularResumen(cobradas, staff.barbers, staff.servicios);
+  return monthTotals({ ...d, comisionesGeneradas: comisionGenerada, productCosts: staff.productCosts || {}, tz: TZ });
 }
 
 /** Meses ya cerrados: se guardan una vez (con 3 días de margen para correcciones). */
@@ -664,14 +670,16 @@ export async function getEquilibrio(negocioId) {
   const cur = monthKeyOf(Date.now(), TZ);
   const staff = await readStaff(negocioId);
   const t = await totalsOf(negocioId, cur, staff);
+  const hoy = Number(todayKey().slice(8, 10));
+  // Sin ventas, o en los primeros días (pocos datos y el margen salta mucho):
+  // se usa el margen del mes pasado, si lo hay.
   let fallback = null;
-  if (!(t.ingresos > 0)) {
+  if (!(t.ingresos > 0) || hoy <= EQUILIBRIO_MIN_DIAS) {
     const prev = await cachedTotals(negocioId, shiftMonth(cur, -1), staff);
-    if (prev.ingresos > 0) fallback = (prev.ingresos - prev.comisiones - Math.max(0, prev.gastos - prev.fijos)) / prev.ingresos;
+    fallback = marginRatio(prev);
   }
   const be = breakEven(t, fallback);
   const { daysInMonth } = monthDays(cur);
-  const hoy = Number(todayKey().slice(8, 10));
   return { month: cur, label: monthLabel(cur), daysLeft: Math.max(0, daysInMonth - hoy), ...be };
 }
 

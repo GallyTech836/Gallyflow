@@ -119,7 +119,7 @@ describe('modelo puro', () => {
       salidas: [{ source: 'manual', amount: 10, createdAt: '2026-02-05T15:00:00Z' }],
       comisionesGeneradas: 50, startDay: '2026-02-01', endDay: '2026-02-28',
     });
-    assert.deepEqual(t, { ingresos: 100, salio: 40, comisiones: 50, gastos: 10, fijos: 0, ganancia: 40 });
+    assert.deepEqual(t, { ingresos: 100, salio: 40, comisiones: 50, gastos: 10, fijos: 0, costoVendido: 0, ganancia: 40 });
   });
 
   test('importes y meses', () => {
@@ -381,14 +381,54 @@ describe('gastos', () => {
 
 describe('modelo: punto de equilibrio', () => {
   test('meta y si ya se cubrió', () => {
-    const be = F.breakEven({ ingresos: 10000, comisiones: 4000, gastos: 3000, fijos: 2000 });
+    const be = F.breakEven({ ingresos: 10000, comisiones: 4000, costoVendido: 1000, fijos: 2000 });
     // quedan 10000 - 4000 - 1000 = 5000 de 10000 -> 0,5 ; meta 2000 / 0,5 = 4000
     assert.equal(be.ratio, 0.5);
     assert.equal(be.meta, 4000);
     assert.equal(be.cubierto, true);
-    assert.equal(F.breakEven({ ingresos: 0, comisiones: 0, gastos: 1000, fijos: 1000 }, 0.4).meta, 2500);
-    assert.equal(F.breakEven({ ingresos: 0, comisiones: 0, gastos: 1000, fijos: 1000 }).meta, null);
+    assert.equal(be.usaMesPasado, false);
+    const prev = F.breakEven({ ingresos: 0, comisiones: 0, fijos: 1000 }, 0.4);
+    assert.equal(prev.meta, 2500);
+    assert.equal(prev.usaMesPasado, true);
+    assert.equal(F.breakEven({ ingresos: 0, comisiones: 0, fijos: 1000 }).meta, null);
     assert.equal(F.dueFor('2026-02', 31), '2026-02-28');
+  });
+
+  test('los gastos sueltos no mueven el margen', () => {
+    // Antes una reparación de 3000 bajaba el margen; ahora solo cuenta para la ganancia.
+    const t = F.monthTotals({
+      citas: [{ status: 'completed', paymentMethod: 'QR', price: 10000, date: '2026-02-03' }],
+      gastos: [
+        { month: '2026-02', total: 3000, category: 'Reparaciones' },
+        { month: '2026-02', total: 1500, category: 'Alquiler' },             // fijo por categoría
+        { month: '2026-02', total: 500, category: 'Otros', fijoId: 'f1' },  // fijo porque se repite
+      ],
+      comisionesGeneradas: 4000, startDay: '2026-02-01', endDay: '2026-02-28',
+    });
+    assert.equal(t.fijos, 2000);
+    assert.equal(t.ganancia, 10000 - 4000 - 5000);
+    const be = F.breakEven(t);
+    assert.equal(be.ratio, 0.6);
+    assert.equal(be.meta, 3333.33);
+  });
+
+  test('ventas de productos: comisión del vendedor y costo de lo vendido', () => {
+    const t = F.monthTotals({
+      ventas: [
+        { status: 'paid', paymentMethod: 'Efectivo', total: 200, paidAt: '2026-02-10T15:00:00Z', sellerId: 'b1', commissionTotal: 20,
+          items: [{ productId: 'p1', qty: 2, price: 100, cost: 40 }] },
+        // venta vieja sin costo guardado: usa el costo actual del producto
+        { status: 'paid', paymentMethod: 'Efectivo', total: 50, paidAt: '2026-02-11T15:00:00Z',
+          items: [{ productId: 'p2', qty: 1, price: 50 }] },
+        // por cobrar: no cuenta
+        { status: 'pending', paymentMethod: 'Efectivo', total: 99, sellerId: 'b1', commissionTotal: 9, items: [{ productId: 'p1', qty: 1, cost: 40 }] },
+      ],
+      productCosts: { p2: 30 }, startDay: '2026-02-01', endDay: '2026-02-28', tz: 'America/La_Paz',
+    });
+    assert.equal(t.ingresos, 250);
+    assert.equal(t.comisiones, 20);
+    assert.equal(t.costoVendido, 110);
+    assert.equal(F.marginRatio(t), 0.48);
   });
 });
 

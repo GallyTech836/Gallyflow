@@ -162,13 +162,19 @@ import {
       const commissionTotal = sellerId
         ? Math.round(items.reduce((s, i) => s + (Number(i.commission) || 0), 0) * 100) / 100
         : 0;
+      // Costo de cada producto al momento de vender (para el costo de lo vendido en Finanzas).
+      const itemsConCosto = items.map((i, idx) => {
+        const c = products[idx]?.cost;
+        const cost = c === null || c === undefined || c === '' || !Number.isFinite(Number(c)) ? null : Number(c);
+        return { ...i, cost };
+      });
       tx.set(saleRef, {
         date: sale.date,
         branchKey,
         branchName,
         clientId: sale.clientId || null,
         clientName: (sale.clientName || '').trim() || 'Cliente general',
-        items,
+        items: itemsConCosto,
         total,
         paymentMethod: sale.paymentMethod || 'Efectivo',
         status: sale.status === 'pending' ? 'pending' : 'paid',

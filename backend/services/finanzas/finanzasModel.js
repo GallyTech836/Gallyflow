@@ -207,11 +207,15 @@ export const dayLabel = (day) => `${Number(day.slice(8, 10))} ${MES[Number(day.s
  * Totales del mes.
  *  ingresos   cobros de citas y ventas del mes (fecha de la cita / del cobro)
  *  salio      dinero que salió: comisiones pagadas + salidas de caja
- *  comisiones comisiones GENERADAS en el mes (pagadas o no)
- *  gastos     gastos del mes (por ahora: salidas manuales de caja)
+ *  comisiones comisiones GENERADAS en el mes (pagadas o no): de servicios
+ *             cobrados (las calcula quien llama) + de ventas de productos
+ *  gastos     gastos de Finanzas del mes + salidas manuales de caja
+ *  fijos      parte de los gastos que es fija (ver isFixedGasto)
+ *  costoVendido costo de los productos vendidos (para el punto de equilibrio;
+ *             no se resta en la ganancia porque las compras ya están en gastos)
  *  ganancia   ingresos - comisiones - gastos (aproximada, no contable)
  */
-export function monthTotals({ citas = [], ventas = [], pagos = [], salidas = [], gastos: gastosDocs = [], gastoPagos = [], anticipos = [], comisionesGeneradas = 0, startDay, endDay, tz }) {
+export function monthTotals({ citas = [], ventas = [], pagos = [], salidas = [], gastos: gastosDocs = [], gastoPagos = [], anticipos = [], comisionesGeneradas = 0, productCosts = {}, startDay, endDay, tz }) {
   const enMes = (day) => day >= startDay && day <= endDay;
   let ingresos = 0;
   for (const c of citas) if (citaEsCobro(c) && enMes(c.date || '')) ingresos += amountOfCita(c);
@@ -224,7 +228,19 @@ export function monthTotals({ citas = [], ventas = [], pagos = [], salidas = [],
     const ms = toMillis(d.resolvedAt);
     if (ms !== null && enMes(localDateKey(ms, tz))) ingresos += round2(d.amount);
   }
-  for (const v of ventas) if (ventaEsCobro(v) && enMes(localDateKey(toMillis(v.paidAt) ?? 0, tz))) ingresos += round2(v.total);
+  // Ventas de productos: ingreso, comisión del vendedor y lo que costó lo vendido.
+  let comisionProductos = 0;
+  let costoVendido = 0;
+  for (const v of ventas) {
+    if (!ventaEsCobro(v) || !enMes(localDateKey(toMillis(v.paidAt) ?? 0, tz))) continue;
+    ingresos += round2(v.total);
+    if (v.sellerId) comisionProductos += round2(v.commissionTotal);
+    for (const it of Array.isArray(v.items) ? v.items : []) {
+      // Costo guardado en la venta; ventas viejas: costo actual del producto (sin costo: 0).
+      const c = Number.isFinite(Number(it?.cost)) && it?.cost !== null && it?.cost !== '' ? Number(it.cost) : Number(productCosts[it?.productId]);
+      if (Number.isFinite(c) && c > 0) costoVendido += round2(c * (Number(it?.qty) || 0));
+    }
+  }
   let pagado = 0;
   for (const p of pagos) { const ms = toMillis(p.paidAt); if (ms !== null && enMes(localDateKey(ms, tz))) pagado += round2(p.amount); }
   let gastos = 0;
@@ -238,7 +254,7 @@ export function monthTotals({ citas = [], ventas = [], pagos = [], salidas = [],
   for (const g of gastosDocs) {
     if (g.voided || g.month !== startDay.slice(0, 7)) continue;
     gastos += round2(g.total);
-    if (g.fijoId) fijos += round2(g.total);
+    if (isFixedGasto(g)) fijos += round2(g.total);
   }
   // Lo que salió de verdad: pagos de gastos hechos este mes.
   for (const m of gastoPagos) {
@@ -246,9 +262,9 @@ export function monthTotals({ citas = [], ventas = [], pagos = [], salidas = [],
     if (m.type === 'gasto' && !m.voided && ms !== null && enMes(localDateKey(ms, tz))) pagado += round2(m.amount);
   }
   ingresos = round2(ingresos);
-  const comisiones = round2(comisionesGeneradas);
+  const comisiones = round2(comisionesGeneradas + comisionProductos);
   gastos = round2(gastos);
-  return { ingresos, salio: round2(pagado), comisiones, gastos, fijos: round2(fijos), ganancia: round2(ingresos - comisiones - gastos) };
+  return { ingresos, salio: round2(pagado), comisiones, gastos, fijos: round2(fijos), costoVendido: round2(costoVendido), ganancia: round2(ingresos - comisiones - gastos) };
 }
 
 // ───────────────────────── Historial ─────────────────────────
@@ -321,18 +337,37 @@ export function gastoStatus(g, today) {
 }
 
 /**
- * Punto de equilibrio del mes.
- *  fijos      gastos que se repiten cada mes
- *  variables  el resto de los gastos
- *  ratio      de cada Bs 1 vendido, cuánto queda para pagar los fijos
- *  meta       fijos / ratio
+ * Categorías que se pagan vendas o no: cuentan como gasto fijo del mes aunque
+ * el gasto no se haya marcado "se repite cada mes".
  */
-export function breakEven({ ingresos, comisiones, gastos, fijos }, fallbackRatio = null) {
-  const variables = round2(Math.max(0, gastos - fijos));
-  let ratio = ingresos > 0 ? (ingresos - comisiones - variables) / ingresos : fallbackRatio;
-  if (ratio !== null) ratio = Math.round(ratio * 10000) / 10000;
+export const FIXED_CATEGORIES = ['Alquiler', 'Sueldos', 'Servicios'];
+export const isFixedGasto = (g) => !!g?.fijoId || FIXED_CATEGORIES.includes(g?.category);
+
+/** Ratio de margen: de cada Bs 1 vendido, cuánto queda después de comisiones y costo de lo vendido. */
+export function marginRatio({ ingresos, comisiones = 0, costoVendido = 0 }) {
+  if (!(ingresos > 0)) return null;
+  return Math.round(((ingresos - comisiones - costoVendido) / ingresos) * 10000) / 10000;
+}
+
+/**
+ * Punto de equilibrio del mes.
+ *  fijos         gastos fijos del mes (se repiten, o de una categoría fija)
+ *  comisiones    comisiones de servicios cobrados + comisiones por venta de productos
+ *  costoVendido  lo que costaron los productos vendidos
+ *  ratio         de cada Bs 1 vendido, cuánto queda para pagar los fijos
+ *  meta          fijos / ratio
+ * Las compras de inventario, los gastos sueltos y las salidas de caja no
+ * mueven el margen: no dependen de cada venta. (Sí restan en la ganancia.)
+ * Con `fallbackRatio` (mes pasado) se usa ese margen en vez del de este mes.
+ */
+export function breakEven({ ingresos, comisiones = 0, costoVendido = 0, fijos }, fallbackRatio = null) {
+  const propio = marginRatio({ ingresos, comisiones, costoVendido });
+  const ratio = fallbackRatio !== null ? fallbackRatio : propio;
   const meta = ratio && ratio > 0 ? round2(fijos / ratio) : null;
-  return { vendido: round2(ingresos), fijos: round2(fijos), variables, comisiones: round2(comisiones), ratio, meta, cubierto: meta !== null && ingresos >= meta };
+  return {
+    vendido: round2(ingresos), fijos: round2(fijos), comisiones: round2(comisiones), costoVendido: round2(costoVendido),
+    ratio, meta, cubierto: meta !== null && ingresos >= meta, usaMesPasado: fallbackRatio !== null,
+  };
 }
 
 // ───────────────────────── Validaciones ─────────────────────────
