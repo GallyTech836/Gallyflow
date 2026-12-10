@@ -509,3 +509,54 @@ describe('compras de inventario', () => {
     caps.finanzas = true;
   });
 });
+
+describe('saldos guardados por mes', () => {
+  test('modelo: partir del corte da lo mismo que calcular todo', () => {
+    const accounts = [
+      { id: 'caja_s1', openingBalance: 100, openingAt: '2026-01-01T00:00:00Z' },
+      { id: 'bnb', openingBalance: 1000, openingAt: '2026-01-01T00:00:00Z' },
+      { id: 'nueva', openingBalance: 5, openingAt: '2026-03-05T00:00:00Z' },
+    ];
+    const config = { methodAccounts: { qr: 'bnb', tarjeta: 'nueva' } };
+    const suc = [{ id: 's1', name: 'Central' }];
+    const flows = F.buildFlows({
+      citas: [
+        { id: 'a', status: 'completed', paymentMethod: 'Efectivo', price: 50, paidAt: '2026-01-10T15:00:00Z', date: '2026-01-10' },
+        { id: 'b', status: 'completed', paymentMethod: 'QR', price: 80, paidAt: '2026-02-10T15:00:00Z', date: '2026-02-10' },
+        { id: 'c', status: 'completed', paymentMethod: 'Tarjeta', price: 30, paidAt: '2026-02-11T15:00:00Z', date: '2026-02-11' }, // antes de abrir 'nueva'
+        { id: 'd', status: 'completed', paymentMethod: 'Tarjeta', price: 40, paidAt: '2026-03-10T15:00:00Z', date: '2026-03-10' },
+        { id: 'e', status: 'completed', paymentMethod: 'Gift', price: 9, paidAt: '2026-01-12T15:00:00Z', date: '2026-01-12' }, // por asignar
+      ],
+      movs: [{ id: 't', type: 'transferencia', fromAccountId: 'caja_s1', toAccountId: 'bnb', amount: 20, at: '2026-03-02T15:00:00Z' }],
+      sucursales: suc, config,
+    });
+    const corte = Date.parse('2026-03-01T04:00:00Z');
+    const todo = F.computeBalances(accounts, flows);
+    const antes = F.computeBalances(accounts, flows.filter((f) => f.at < corte));
+    const partido = F.computeBalances(accounts, flows.filter((f) => f.at >= corte), antes);
+    assert.deepEqual(partido, todo);
+  });
+
+  test('servicio: guarda el corte la primera vez y después da los mismos saldos', async () => {
+    const est0 = (await call('GET', '/finanzas/estado')).body;
+    // Las cuentas pasan a existir desde hace 3 meses y hay un cobro viejo (antes del corte).
+    const hace3m = new Date(Date.now() - 95 * 86400000).toISOString();
+    for (const a of est0.accounts) {
+      const doc = db._get(`${N}/finanzasCuentas/${a.id}`);
+      db._set(`${N}/finanzasCuentas/${a.id}`, { ...doc, openingAt: hace3m });
+    }
+    cita({ paymentMethod: 'Efectivo', price: 70, paidAt: new Date(Date.now() - 80 * 86400000).toISOString() });
+
+    const primera = (await call('GET', '/finanzas/estado')).body;
+    const corteYm = (() => { const d = new Date(); const ym = C.localDateKey(Date.now()).slice(0, 7); return F.shiftMonth(ym, -1); })();
+    assert.ok(db._get(`${N}/finanzasSaldos/${corteYm}`), 'se guardó el corte');
+    const segunda = (await call('GET', '/finanzas/estado')).body;
+    assert.deepEqual(segunda.accounts.map((a) => [a.id, a.balance]), primera.accounts.map((a) => [a.id, a.balance]));
+    assert.equal(segunda.total, primera.total);
+
+    // Un cobro nuevo se suma sin rehacer el corte.
+    cita({ paymentMethod: 'Efectivo', price: 30 });
+    const tercera = (await call('GET', '/finanzas/estado')).body;
+    assert.equal(tercera.total, primera.total + 30);
+  });
+});

@@ -30,6 +30,7 @@ import { checkCapability } from '../capabilities/capabilityService.js';
 import { branchOptions, stockOf, toInt, dropsLegacyGeneral, GENERAL_KEY } from '../inventory/stockModel.js';
 import { isCashMethod, isRealPaymentMethod, round2, toMillis, localDateKey, localDayStartMillis, citaEsCobro } from '../cash/cashModel.js';
 import { getCurrentCash } from '../cash/cashService.js';
+import { dropSaldosSiAntesDelCorte } from './saldosStore.js';
 import { calcularResumen } from '../finance/financeData.js';
 import {
   ACCOUNT_TYPES, TYPE_LABELS, UNASSIGNED, methodKey, cajaAccountId, cashScopes, cajaAccountName,
@@ -84,24 +85,40 @@ async function readBase(negocioId) {
   return { paymentMethods, sucursales, config, accounts };
 }
 
-/** Cobros, pagos, salidas y movimientos desde sinceMs (para saldos). */
-async function readFlowsSince(negocioId, sinceMs) {
+/**
+ * Lo que Finanzas no escribe (citas cobradas, ventas, pagos de comisión,
+ * salidas y cierres de caja, anticipos). Dentro de una misma operación
+ * (validar el saldo y después responder con los saldos nuevos) se lee una
+ * sola vez: quien llama pasa el mismo objeto `memo`. Los movimientos de
+ * Finanzas se leen siempre, porque son los que cambia la operación.
+ */
+async function readExternalSince(negocioId, sinceMs, memo = null) {
+  if (memo?.ext?.[sinceMs]) return memo.ext[sinceMs];
   const n = negRef(negocioId);
   const sinceIso = new Date(sinceMs).toISOString();
-  const sinceDay = localDateKey(sinceMs, TZ);
   // Índices: citas (status, paidAt) y ventas (status, date) ya existen para la caja;
-  // commissionPayments.paidAt, cajaMovimientos.createdAt, cajas.closedAt y finanzasMovimientos.at son de un solo campo.
-  const [citasSnap, ventasSnap, pagosSnap, salidasSnap, movsSnap, cierresSnap] = await Promise.all([
+  // commissionPayments.paidAt, cajaMovimientos.createdAt y cajas.closedAt son de un solo campo.
+  const [citasSnap, ventasSnap, pagosSnap, salidasSnap, cierresSnap, anticipos] = await Promise.all([
     n.collection('citas').where('status', '==', 'completed').where('paidAt', '>=', sinceIso).get(),
     n.collection('ventas').where('status', '==', 'paid').where('date', '>=', localDateKey(sinceMs - 7 * 86400000, TZ)).get(),
     n.collection('commissionPayments').where('paidAt', '>=', sinceIso).get(),
     n.collection('cajaMovimientos').where('createdAt', '>=', sinceIso).get(),
-    movsCol(negocioId).where('at', '>=', sinceIso).get(),
     n.collection('cajas').where('closedAt', '>=', sinceIso).get(),
+    readAnticipos(negocioId, sinceIso, null),
   ]);
-  const map = (s) => s.docs.map((d) => ({ id: d.id, ...d.data() }));
-  const anticipos = await readAnticipos(negocioId, sinceIso, null);
-  return { citas: map(citasSnap), ventas: map(ventasSnap), pagos: map(pagosSnap), salidas: map(salidasSnap), movs: map(movsSnap), cierres: map(cierresSnap), anticipos, sinceDay };
+  const map = (snap) => snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const data = { citas: map(citasSnap), ventas: map(ventasSnap), pagos: map(pagosSnap), salidas: map(salidasSnap), cierres: map(cierresSnap), anticipos };
+  if (memo) memo.ext = { ...(memo.ext || {}), [sinceMs]: data };
+  return data;
+}
+
+/** Cobros, pagos, salidas y movimientos desde sinceMs (para saldos). */
+async function readFlowsSince(negocioId, sinceMs, memo = null) {
+  const [ext, movsSnap] = await Promise.all([
+    readExternalSince(negocioId, sinceMs, memo),
+    movsCol(negocioId).where('at', '>=', new Date(sinceMs).toISOString()).get(),
+  ]);
+  return { ...ext, movs: movsSnap.docs.map((d) => ({ id: d.id, ...d.data() })), sinceDay: localDateKey(sinceMs, TZ) };
 }
 
 /**
@@ -141,6 +158,68 @@ async function ensureCajaAccounts(negocioId, base) {
   return [...base.accounts, ...created];
 }
 
+// ───────────────────────── Saldos guardados por mes ─────────────────────────
+//
+// Antes cada saldo se recalculaba leyendo todo desde que se configuró
+// Finanzas (cada mes leía más). Ahora se guarda el saldo de cada cuenta al
+// empezar el mes anterior (finanzasSaldos/{AAAA-MM}) y solo se leen los
+// movimientos desde ahí (uno o dos meses). Es el mismo cálculo, partido en dos.
+//
+// El corte es el mes ANTERIOR (no el actual) para que los arreglos de las
+// últimas semanas (corregir una caja, anular un gasto, cambiar el método de
+// un pago) entren sin tocar lo guardado. Lo guardado se rehace solo si
+// cambia a qué cuenta llega cada método, las sucursales o las cuentas, si
+// tiene más de 7 días, o si se anula/corrige algo de antes del corte.
+
+const SALDOS_VERSION = 1;
+const SALDOS_MAX_AGE_MS = 7 * 86400000;
+const saldosCol = (id) => negRef(id).collection('finanzasSaldos');
+
+function saldosSignature(base, accounts) {
+  return JSON.stringify({
+    m: Object.entries(base.config.methodAccounts || {}).sort(),
+    s: base.sucursales.map((x) => `${x.id}:${x.name || ''}`).sort(),
+    a: accounts.map((a) => `${a.id}:${toMillis(a.openingAt) ?? 0}:${round2(a.openingBalance)}`).sort(),
+  });
+}
+
+/** Borra los saldos guardados (algo de antes del corte cambió). */
+export async function dropSaldos(negocioId) {
+  const snap = await saldosCol(negocioId).get();
+  await Promise.all(snap.docs.map((d) => d.ref.delete().catch(() => {})));
+}
+
+async function currentBalances(negocioId, base, accounts, memo = null) {
+  const nowMs = Date.now();
+  const firstMs = Math.min(...accounts.map((a) => toMillis(a.openingAt) ?? nowMs));
+  const corteYm = shiftMonth(monthKeyOf(nowMs, TZ), -1);
+  const corteMs = monthMs(corteYm).startMs;
+  const ctx = { sucursales: base.sucursales, config: base.config, tz: TZ };
+
+  // Finanzas es nuevo (empezó después del corte): poco para leer.
+  if (firstMs >= corteMs) {
+    const data = await readFlowsSince(negocioId, firstMs, memo);
+    return computeBalances(accounts, buildFlows({ ...data, ...ctx, sinceMs: firstMs }));
+  }
+
+  const sig = saldosSignature(base, accounts);
+  const ref = saldosCol(negocioId).doc(corteYm);
+  const snap = await ref.get();
+  const g = snap.exists ? snap.data() : null;
+  const vale = g && g.v === SALDOS_VERSION && g.sig === sig && nowMs - (toMillis(g.computedAt) ?? 0) < SALDOS_MAX_AGE_MS;
+  if (vale) {
+    const data = await readFlowsSince(negocioId, corteMs, memo);
+    return computeBalances(accounts, buildFlows({ ...data, ...ctx, sinceMs: corteMs }), { balances: g.balances, unassigned: g.unassigned });
+  }
+
+  // Sin saldos guardados: se lee todo una vez, se guarda el corte y se sigue.
+  const data = await readFlowsSince(negocioId, firstMs, memo);
+  const flows = buildFlows({ ...data, ...ctx, sinceMs: firstMs });
+  const antes = computeBalances(accounts, flows.filter((f) => f.at < corteMs));
+  await ref.set({ v: SALDOS_VERSION, sig, balances: antes.balances, unassigned: antes.unassigned, computedAt: new Date(nowMs).toISOString() }).catch(() => {});
+  return computeBalances(accounts, flows.filter((f) => f.at >= corteMs), antes);
+}
+
 // ───────────────────────── Estado (cuentas y saldos) ─────────────────────────
 
 /**
@@ -148,7 +227,7 @@ async function ensureCajaAccounts(negocioId, base) {
  * Sin configurar todavía: devuelve lo necesario para la pregunta inicial
  * (métodos que no son efectivo y lo que hay en cada caja ahora).
  */
-export async function getEstado(negocioId) {
+export async function getEstado(negocioId, memo = null) {
   const base = await readBase(negocioId);
   const scopes = cashScopes(base.sucursales);
   const methods = base.paymentMethods.map((m) => ({ name: m, key: methodKey(m), isCash: isCashMethod(m), accountId: isCashMethod(m) ? null : (base.config.methodAccounts?.[methodKey(m)] || null) }));
@@ -160,10 +239,7 @@ export async function getEstado(negocioId) {
 
   const accounts = await ensureCajaAccounts(negocioId, base);
   const active = accounts.filter((a) => a.active !== false);
-  const sinceMs = Math.min(...accounts.map((a) => toMillis(a.openingAt) ?? Date.now()));
-  const data = await readFlowsSince(negocioId, sinceMs);
-  const flows = buildFlows({ ...data, sucursales: base.sucursales, config: base.config, sinceMs, tz: TZ });
-  const { balances, unassigned } = computeBalances(accounts, flows);
+  const { balances, unassigned } = await currentBalances(negocioId, base, accounts, memo);
   const list = accounts.map((a) => publicAccount(a, balances, base.config))
     .sort((a, b) => (b.isCaja - a.isCaja) || (b.active - a.active) || a.name.localeCompare(b.name));
   return {
@@ -291,7 +367,8 @@ export async function updateAccount(negocioId, accountId, { name, type, active, 
   const acc = base.accounts.find((a) => a.id === accountId);
   if (!acc) throw new FinanzasError(404, 'Esa cuenta no existe.', 'NOT_FOUND');
   const esCaja = acc.type === 'efectivo';
-  const estado = await getEstado(negocioId);
+  const memo = {}; // una sola lectura de cobros/pagos para validar y para responder
+  const estado = await getEstado(negocioId, memo);
   const actual = estado.accounts.find((a) => a.id === accountId)?.balance ?? 0;
 
   const patch = {};
@@ -325,7 +402,7 @@ export async function updateAccount(negocioId, accountId, { name, type, active, 
     if (keys) tx.set(configRef(negocioId), { methodAccounts: remapMethods(cfg.data()?.methodAccounts, accountId, keys), updatedAt: at }, { merge: true });
     if (diff !== 0) tx.set(ajRef, { type: 'ajuste', accountId, amount: diff, before: actual, after: saldo, note: 'Corrección de saldo', at, createdBy: actorInfo(actor) });
   });
-  return getEstado(negocioId);
+  return getEstado(negocioId, memo);
 }
 
 // ───────────────────────── Transferencias ─────────────────────────
@@ -335,7 +412,8 @@ export async function createTransfer(negocioId, { fromAccountId, toAccountId, am
   if (!fromAccountId || !toAccountId || fromAccountId === toAccountId) throw new FinanzasError(400, 'Elige dos cuentas distintas.', 'SAME_ACCOUNT');
   const monto = parseMoney(amount, { allowZero: false });
   if (monto === null) throw new FinanzasError(400, 'Escribe un importe mayor a 0.', 'INVALID_AMOUNT');
-  const estado = await getEstado(negocioId);
+  const memo = {};
+  const estado = await getEstado(negocioId, memo);
   if (!estado.setupDone) throw new FinanzasError(409, 'Primero responde a dónde llega cada cobro.', 'SETUP_REQUIRED');
   const from = estado.accounts.find((a) => a.id === fromAccountId && a.active);
   const to = estado.accounts.find((a) => a.id === toAccountId && a.active);
@@ -347,7 +425,7 @@ export async function createTransfer(negocioId, { fromAccountId, toAccountId, am
     if (snap.exists) return;
     tx.set(ref, { type: 'transferencia', fromAccountId, toAccountId, amount: monto, note: cleanName(note, 80) || 'Transferencia', at: nowIso(), createdBy: actorInfo(actor) });
   });
-  return getEstado(negocioId);
+  return getEstado(negocioId, memo);
 }
 
 const fmt = (n) => `Bs ${round2(n).toLocaleString('es-BO')}`;
@@ -647,6 +725,9 @@ export async function deleteGasto(negocioId, gastoId, { actor }) {
     tx.update(gastoRef, { voided: true, open: false, voidedAt: at, voidedBy: actorInfo(actor) });
   });
   await dropCache(negocioId, [snap.data().month, ...pagos.map((d) => String(d.data().at || '').slice(0, 7))]);
+  // Un pago anulado de antes del corte cambia los saldos guardados.
+  const primerPago = pagos.map((d) => d.data().at).filter(Boolean).sort()[0];
+  if (primerPago) await dropSaldosSiAntesDelCorte(negocioId, primerPago).catch(() => {});
   return listGastos(negocioId);
 }
 

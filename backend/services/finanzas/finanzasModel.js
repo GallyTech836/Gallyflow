@@ -152,14 +152,20 @@ export function buildFlows({ citas = [], ventas = [], pagos = [], salidas = [], 
 
 /**
  * Saldos: saldo inicial + flujos desde que vale cada cuenta.
+ * Con `start` ({ balances, unassigned } guardados en un corte) se parte de
+ * esos saldos y se suman solo los flujos que vienen después.
  * Devuelve { balances: {accountId: n}, unassigned: { total, byMethod: {method: n} } }.
  */
-export function computeBalances(accounts = [], flows = []) {
+export function computeBalances(accounts = [], flows = [], start = null) {
   const balances = {};
   const since = {};
-  for (const a of accounts) { balances[a.id] = round2(a.openingBalance); since[a.id] = toMillis(a.openingAt) ?? 0; }
-  let unassignedTotal = 0;
-  const byMethod = {};
+  for (const a of accounts) {
+    const guardado = start?.balances?.[a.id];
+    balances[a.id] = round2(guardado ?? a.openingBalance);
+    since[a.id] = toMillis(a.openingAt) ?? 0;
+  }
+  let unassignedTotal = round2(start?.unassigned?.total || 0);
+  const byMethod = { ...(start?.unassigned?.byMethod || {}) };
   for (const f of flows) {
     if (f.account === UNASSIGNED || !(f.account in balances)) {
       if (f.kind === 'cobro' || f.kind === 'comision' || f.kind === 'anticipo' || f.kind === 'devolucion') {

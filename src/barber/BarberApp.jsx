@@ -426,8 +426,10 @@ useEffect(() => {
   if (!negocioId || activeTab !== 'rendimiento') return;
   let cancelled = false;
   const prevRange = getPreviousPeriodRange(selectedDate, comparisonView);
+  // Solo completadas: es lo único que suma. Usa el índice (status, date) que ya usa Finanzas.
   getDocs(query(
     collection(db, 'negocios', negocioId, 'citas'),
+    where('status', '==', STATUS.COMPLETED),
     where('date', '>=', prevRange.start),
     where('date', '<=', prevRange.end)
   ))

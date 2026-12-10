@@ -22,6 +22,7 @@ import { db } from '../../config/firebase.js';
 import { getPinHash } from '../finance/pinStore.js';
 import { verifyPin } from '../finance/pin.js';
 import { calculateCommissionForCita } from '../finance/commissionModel.js';
+import { dropSaldosSiAntesDelCorte } from '../finanzas/saldosStore.js';
 import { isPayableSale, chargeRemaining, pendingCharges, planDeductions, saleView } from './productCommissionModel.js';
 import {
   buildCobros, computeCashSummary, validateClose, isCashMethod, isRealPaymentMethod,
@@ -316,7 +317,7 @@ export async function correctCashSession(negocioId, sessionId, { pin, reason, ch
   const sRef = cajasCol(negocioId).doc(sessionId);
   const corrRef = sRef.collection('correcciones').doc();
 
-  return db.runTransaction(async (tx) => {
+  const res = await db.runTransaction(async (tx) => {
     const snap = await tx.get(sRef);
     if (!snap.exists) throw new CashError(404, 'Esa caja no existe.', 'NOT_FOUND');
     const session = snap.data();
@@ -365,6 +366,9 @@ export async function correctCashSession(negocioId, sessionId, { pin, reason, ch
     }
     return { session: { id: sessionId, ...session, close: next, corrected: true }, correction: { id: corrRef.id, at, reason: motivo, changes: diff } };
   });
+  // Caja cerrada de antes del corte de los saldos guardados de Finanzas: se recalculan.
+  await dropSaldosSiAntesDelCorte(negocioId, res?.session?.closedAt).catch(() => {});
+  return res;
 }
 
 // ───────────────────── Pago de comisiones ─────────────────────
@@ -609,7 +613,7 @@ export async function changeCommissionPaymentMethod(negocioId, paymentId, { meth
   }
 
   const movRefNuevo = movCol(negocioId).doc();
-  return db.runTransaction(async (tx) => {
+  const res = await db.runTransaction(async (tx) => {
     const pagoSnap = await tx.get(pagoRef);
     const pago = pagoSnap.data();
     if ((pago.method || '') === metodo) throw new CashError(400, 'El pago ya tiene ese método.', 'NO_CHANGES');
@@ -661,4 +665,7 @@ export async function changeCommissionPaymentMethod(negocioId, paymentId, { meth
     tx.update(pagoRef, update);
     return { payment: pagoView(paymentId, { ...pago, ...update }), correctedSessionId: cajaCerradaId, scopeName: scope?.name || null };
   });
+  // Pago de antes del corte de los saldos guardados de Finanzas: se recalculan.
+  await dropSaldosSiAntesDelCorte(negocioId, pago0.paidAt).catch(() => {});
+  return res;
 }
