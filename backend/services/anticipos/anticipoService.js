@@ -140,9 +140,34 @@ export async function getAnticipoConfig(negocioId, negocioData = null) {
  * Cancela las reservas que esperaban anticipo y vencieron (libera el horario).
  * Barato: una consulta por igualdad sobre deposit.status.
  */
+// Antes cada llamada leía TODAS las citas que alguna vez quedaron esperando
+// anticipo (el link público la llamaba en cada refresco, el Admin al abrir):
+// cientos de lecturas por vez. Ahora se miran solo las citas con un
+// anticipoHold activo (las que de verdad esperan: pocas). La consulta completa queda como
+// respaldo, a lo sumo cada 30 min por negocio, para citas viejas sin hold.
+const FULL_SWEEP_MS = 30 * 60 * 1000;
+const ultimoBarridoCompleto = new Map();
+
+async function candidatasVencidas(negocioId, nowMs) {
+  // Holds activos del negocio (se borran al confirmar o vencer: son pocos).
+  const holds = await db.collection('anticipoHolds').where('negocioId', '==', negocioId).limit(300).get();
+  const ids = holds.docs.map((d) => d.data()).filter((h) => h.citaId).map((h) => h.citaId);
+  const porHold = ids.length
+    ? await Promise.all(ids.map((id) => negRef(negocioId).collection('citas').doc(id).get()))
+    : [];
+  const docs = porHold.filter((d) => d.exists);
+  if (nowMs - (ultimoBarridoCompleto.get(negocioId) || 0) >= FULL_SWEEP_MS) {
+    ultimoBarridoCompleto.set(negocioId, nowMs);
+    const snap = await negRef(negocioId).collection('citas').where('deposit.status', '==', DEPOSIT_STATUS.AWAITING).get();
+    const vistos = new Set(docs.map((d) => d.id));
+    for (const d of snap.docs) if (!vistos.has(d.id)) docs.push(d);
+  }
+  return docs;
+}
+
 export async function expireHolds(negocioId, nowMs = Date.now()) {
-  const snap = await negRef(negocioId).collection('citas').where('deposit.status', '==', DEPOSIT_STATUS.AWAITING).get();
-  const vencidas = snap.docs.filter((d) => holdExpired({ id: d.id, ...d.data() }, nowMs));
+  const candidatas = await candidatasVencidas(negocioId, nowMs);
+  const vencidas = candidatas.filter((d) => holdExpired({ id: d.id, ...d.data() }, nowMs));
   if (!vencidas.length) return 0;
   const at = new Date(nowMs).toISOString();
   const canceladas = await Promise.all(vencidas.map((d) => db.runTransaction(async (tx) => {
