@@ -90,6 +90,9 @@ async function querySeries(metric, startMs, endMs, token, fetchImpl) {
   if (!res.ok) {
     // El mensaje de Google dice la causa exacta (permiso, API apagada, facturación…).
     const detalle = await res.json().then((j) => j?.error?.message || '').catch(() => '');
+    if (res.status === 403 && /billing/i.test(detalle)) {
+      throw new UsageError(403, 'Para ver el uso aquí, el proyecto necesita el plan Blaze. Mientras tanto, míralo en la consola de Firebase.', 'BILLING_REQUIRED');
+    }
     if (res.status === 403) throw new UsageError(403, `Google rechazó la consulta a Cloud Monitoring${detalle ? `: ${detalle}` : '.'} (Los permisos nuevos pueden tardar unos minutos en aplicarse.)`, 'NO_PERMISSION');
     throw new UsageError(502, `Cloud Monitoring respondió ${res.status}${detalle ? `: ${detalle}` : '.'}`, 'MONITORING_ERROR');
   }
