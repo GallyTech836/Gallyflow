@@ -7,6 +7,10 @@ import { maybeRunLegacyPasswordMigration } from '../services/staff/legacyPasswor
 import { startInboxSweeper } from '../services/whatsapp/inboundQueue.js';
 import { startDeletionSweeper } from '../services/negocios/deleteNegocio.js';
 import { modoAhorro } from '../utils/modoAhorro.js';
+import { startMedidorLecturas } from '../utils/medidorLecturas.js';
+
+// Antes que todo lo demás, para contar también lo que lee el arranque.
+startMedidorLecturas();
 
 const PORT = process.env.PORT || 3000;
 
