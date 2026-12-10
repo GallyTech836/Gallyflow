@@ -95,12 +95,10 @@ export async function upsertClientFromPhone({ negocioId, phone, name, date, serv
     const clientesRef = db.collection('negocios').doc(negocioId).collection('clientes');
     const phoneDigits = soloDigitos(phone);
 
-    let existing = phoneDigits ? await findClientByPhone(negocioId, phoneDigits) : null;
-    if (!existing && phoneDigits) {
-      const snap = await clientesRef.get();
-      const doc = snap.docs.find((d) => mismoTelefono(d.data()?.phone, phoneDigits));
-      if (doc) existing = { id: doc.id, ...doc.data() };
-    }
+    // findClientByPhone ya prueba el id por dígitos y todas las variantes del
+    // teléfono. Antes, si no lo encontraba, se descargaban TODOS los clientes
+    // del negocio en cada reserva de un cliente nuevo.
+    const existing = phoneDigits ? await findClientByPhone(negocioId, phoneDigits) : null;
 
     const clientDocId = existing?.id || phoneDigits || `cliente-${Date.now()}`;
     const data = {
