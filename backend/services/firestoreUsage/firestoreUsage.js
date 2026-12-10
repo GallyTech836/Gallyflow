@@ -87,8 +87,12 @@ async function querySeries(metric, startMs, endMs, token, fetchImpl) {
   const res = await fetchImpl(`https://monitoring.googleapis.com/v3/projects/${project}/timeSeries?${qs}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (res.status === 403) throw new UsageError(403, 'La cuenta de servicio no tiene permiso para leer Cloud Monitoring. Dale el rol "Visualizador de Monitoring" y habilita la API Cloud Monitoring.', 'NO_PERMISSION');
-  if (!res.ok) throw new UsageError(502, `Cloud Monitoring respondió ${res.status}.`, 'MONITORING_ERROR');
+  if (!res.ok) {
+    // El mensaje de Google dice la causa exacta (permiso, API apagada, facturación…).
+    const detalle = await res.json().then((j) => j?.error?.message || '').catch(() => '');
+    if (res.status === 403) throw new UsageError(403, `Google rechazó la consulta a Cloud Monitoring${detalle ? `: ${detalle}` : '.'} (Los permisos nuevos pueden tardar unos minutos en aplicarse.)`, 'NO_PERMISSION');
+    throw new UsageError(502, `Cloud Monitoring respondió ${res.status}${detalle ? `: ${detalle}` : '.'}`, 'MONITORING_ERROR');
+  }
   return sumSeries(await res.json());
 }
 
