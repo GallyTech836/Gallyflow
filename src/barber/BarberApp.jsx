@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { db, auth } from '../firebase/config';
 import { collection, doc, onSnapshot, updateDoc, addDoc, setDoc, deleteDoc, query, where, getDocs } from 'firebase/firestore';
 import { isInClosedCash, CLOSED_CASH_EDITABLE, CLOSED_CASH_DELETE_MESSAGE } from '../shared/cash/cashLock';
@@ -320,16 +320,29 @@ console.log('[BARBER] negocioId:', negocioId, '| barberUser:', barberUser);
 
   const [diaViewStyle, setDiaViewStyle] = useState("Calendario"); 
 
-  // Listado de clientes dinámico en estado local
+  // Listado de clientes: se carga recién cuando hace falta (al abrir agendar,
+  // una cita, nuevo cliente o la pestaña de registros), no al abrir la app.
+  // Cada profesional que abría la app leía TODOS los clientes del negocio.
   const [clientes, setClientes] = useState([]);
+  const [needClientes, setNeedClientes] = useState(false);
+  const clientesRef = useRef({ ready: false, list: [] });
   useEffect(() => {
-    if (!negocioId) return;
+    if (!negocioId || !needClientes) return;
     const ref = collection(db, 'negocios', negocioId, 'clientes');
     const unsub = onSnapshot(ref, (snap) => {
-      setClientes(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      clientesRef.current = { ready: true, list };
+      setClientes(list);
     });
     return () => unsub();
-  }, [negocioId]);
+  }, [negocioId, needClientes]);
+  // Para guardar: si la lista todavía no llegó, se lee una vez (evita duplicar clientes).
+  const ensureClientes = async () => {
+    if (clientesRef.current.ready) return clientesRef.current.list;
+    setNeedClientes(true);
+    const snap = await getDocs(collection(db, 'negocios', negocioId, 'clientes'));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
 
   // Modales y estados de agendamiento premium
   const [isSlotModalOpen, setIsModalOpenSlot] = useState(false); // Modal Gestión de Horario (Al hacer click en slot)
@@ -390,6 +403,9 @@ const isVisibleAppt = (appt) => staffPerms.viewOthersAppointments || matchesBarb
 // (Negocios sin plan: `comisiones` es false por defecto -> la pestaña no aparece.)
 const canSeeCommissions = staffPerms.viewCommissions && canUseCapability('comisiones');
 // Registro de servicios (plan Nexus Control): siempre a su propio nombre.
+useEffect(() => {
+  if (isSlotModalOpen || isCreateModalOpen || managingAppt || isNewClientModalOpen || registroModalOpen || activeTab === 'registros') setNeedClientes(true);
+}, [isSlotModalOpen, isCreateModalOpen, managingAppt, isNewClientModalOpen, registroModalOpen, activeTab]);
 const canRegistrar = canUseCapability('registroServicios');
 // Mostrar agenda (vistaAgenda). Apagada (Nexus Control): la pestaña Agenda no
 // aparece y el inicio es "Servicios registrados". Si tampoco hay registro de
@@ -540,7 +556,7 @@ const fetchByDate = async (subcollection, date) => {
 
     // Guarda o actualiza el cliente (igual que hace Admin), para que aparezca en
     // Clientes del panel aunque el barbero escriba un nombre nuevo directo aquí.
-    let clientObj = clientes.find(c => (c.name || '').toLowerCase() === newClientName.trim().toLowerCase());
+    let clientObj = (await ensureClientes()).find(c => (c.name || '').toLowerCase() === newClientName.trim().toLowerCase());
     if (!clientObj) {
       const slug = newClientName.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
       clientObj = {
@@ -620,7 +636,7 @@ const fetchByDate = async (subcollection, date) => {
 
     const formattedPhone = `${newClientModalCountryCode} ${newClientModalPhone.trim()}`;
     const phoneId = formattedPhone.replace(/[^0-9]/g, '');
-    const phoneExists = clientes.some(c => c.phone === formattedPhone);
+    const phoneExists = (await ensureClientes()).some(c => c.phone === formattedPhone);
 
     if (phoneExists) {
       triggerToast(`Ya existe ${g('client', 'un', 'una')} ${tl('client')} ${g('client', 'registrado', 'registrada')} con ese número de teléfono`, "error");
@@ -844,15 +860,16 @@ const fetchByDate = async (subcollection, date) => {
     // Guarda o actualiza el cliente (mismo criterio que Admin): si venía de la
     // lista (draft.clientId) solo suma una visita; si es nuevo, lo crea.
     let clientObj;
+    const listaClientes = await ensureClientes();
     if (draft.clientId) {
-      const existing = clientes.find(c => c.id === draft.clientId);
+      const existing = listaClientes.find(c => c.id === draft.clientId);
       clientObj = existing
         ? { ...existing, visits: (existing.visits || 0) + 1, lastVisit: draft.date }
         : { id: draft.clientId, name: draft.clientName, phone: draft.phone || 'N/A', visits: 1, totalSpent: 0, lastVisit: draft.date, favoriteService: draft.serviceName };
     } else {
       const phoneId = (draft.phone || '').replace(/[^0-9]/g, '');
       const slug = (draft.clientName || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-      const existingByName = clientes.find(c => (c.name || '').toLowerCase() === (draft.clientName || '').trim().toLowerCase());
+      const existingByName = listaClientes.find(c => (c.name || '').toLowerCase() === (draft.clientName || '').trim().toLowerCase());
       clientObj = existingByName
         ? { ...existingByName, visits: (existingByName.visits || 0) + 1, lastVisit: draft.date }
         : {
@@ -927,7 +944,7 @@ const fetchByDate = async (subcollection, date) => {
       await deleteDoc(doc(db, 'negocios', negocioId, 'citas', apptId));
       // Descuenta la visita del cliente (se había sumado al crear la cita).
       if (targetAppt?.clientId) {
-        const clientDoc = clientes.find(c => c.id === targetAppt.clientId);
+        const clientDoc = (await ensureClientes()).find(c => c.id === targetAppt.clientId);
         if (clientDoc) {
           const newVisits = Math.max(0, (clientDoc.visits || 0) - 1);
           setDoc(doc(db, 'negocios', negocioId, 'clientes', clientDoc.id), { visits: newVisits }, { merge: true }).catch(() => {});

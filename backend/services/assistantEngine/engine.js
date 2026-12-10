@@ -387,14 +387,34 @@ function diasParaConversacion(ctx, conv) {
 }
 
 // Horas libres: de un profesional, o la unión de los candidatos (Pendiente).
-async function slotsParaFecha(ctx, pros, fecha, duracion) {
-  const negocioRef = db.collection('negocios').doc(ctx.negocioId);
+// Citas y bloqueos de un día, guardados 30 s: en una misma conversación se
+// consulta el mismo día varias veces (saludo, profesional, horarios). Mostrar
+// una hora que justo se ocupó no crea dobles reservas: createAppointment
+// vuelve a revisar dentro de una transacción.
+const DIA_TTL_MS = 30 * 1000;
+const diaCache = new Map();
+async function leerDia(negocioId, fecha) {
+  const key = `${negocioId}|${fecha}`;
+  const hit = diaCache.get(key);
+  if (hit && Date.now() - hit.at < DIA_TTL_MS) return hit;
+  const negocioRef = db.collection('negocios').doc(negocioId);
   const [citasSnap, bloqueosSnap] = await Promise.all([
     negocioRef.collection('citas').where('date', '==', fecha).get(),
     negocioRef.collection('horariosBloqueados').where('date', '==', fecha).get(),
   ]);
-  const citas = citasSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  const bloqueos = bloqueosSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const dia = {
+    at: Date.now(),
+    citas: citasSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+    bloqueos: bloqueosSnap.docs.map((d) => ({ id: d.id, ...d.data() })),
+  };
+  diaCache.set(key, dia);
+  if (diaCache.size > 500) diaCache.delete(diaCache.keys().next().value);
+  return dia;
+}
+export function olvidarDia(negocioId, fecha) { diaCache.delete(`${negocioId}|${fecha}`); }
+
+async function slotsParaFecha(ctx, pros, fecha, duracion) {
+  const { citas, bloqueos } = await leerDia(ctx.negocioId, fecha);
   const ahora = ahoraNegocio();
 
   const todas = new Set();
@@ -1151,7 +1171,9 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
       cita = esPendiente
         ? await createPendingAppointment({ ...datos, branch: conv.selectedStaff.branch || '', candidateIds: conv.selectedStaff.candidateIds })
         : await createAppointment({ ...datos, professionalId: conv.selectedStaff.id, branch: conv.selectedStaff.branch || '' });
+      olvidarDia(negocioId, datos.date);
     } catch (err) {
+      olvidarDia(negocioId, datos.date);
       logger.warn('[assistantEngine] crear cita falló:', err.message);
       return ofrecerHorarios('Ese horario ya no está disponible.');
     }
@@ -1972,6 +1994,7 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
         professionalId: esCualquiera ? null : staff.id,
         candidateIds: esCualquiera ? staff.candidateIds : null,
       });
+      diaCache.clear(); // cambió de día: se olvidan los días guardados (30 s como mucho)
     } catch (err) {
       logger.warn('[assistantEngine] reprogramar falló:', err.message);
       if (/disponible|pasó/i.test(err.message)) return ofrecerHorarios('Ese horario ya no está disponible.');
