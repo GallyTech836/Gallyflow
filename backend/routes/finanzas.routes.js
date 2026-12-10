@@ -6,6 +6,7 @@
 // de /api/finance ni de /api/cash.
 
 import { Router } from 'express';
+import { clearMovCache } from '../services/cash/movCache.js';
 import { identifyRequester } from '../middlewares/auth.middleware.js';
 import { requireSession } from '../middlewares/session.middleware.js';
 import { requireAuth, requireFinanceSession } from '../middlewares/financeAuth.middleware.js';
@@ -42,7 +43,7 @@ function handle(fn, { cache = false } = {}) {
         return res.status(200).json(data);
       }
       const data = await fn(req);
-      if (req.method !== 'GET') clearMemo(req.negocioId);
+      if (req.method !== 'GET') { clearMemo(req.negocioId); clearMovCache(req.negocioId); }
       res.status(200).json(data);
     } catch (err) {
       if (err instanceof FinanzasError) return res.status(err.status).json({ error: err.message, code: err.code });

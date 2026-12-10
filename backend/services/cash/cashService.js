@@ -23,6 +23,7 @@ import { getPinHash } from '../finance/pinStore.js';
 import { verifyPin } from '../finance/pin.js';
 import { calculateCommissionForCita } from '../finance/commissionModel.js';
 import { dropSaldosSiAntesDelCorte } from '../finanzas/saldosStore.js';
+import { getSessionMovs, setSessionMovs, limpiaMovs, movGen } from './movCache.js';
 import { isPayableSale, chargeRemaining, pendingCharges, planDeductions, saleView } from './productCommissionModel.js';
 import {
   buildCobros, computeCashSummary, validateClose, isCashMethod, isRealPaymentMethod,
@@ -162,8 +163,14 @@ export async function getCurrentCash(negocioId, { branchId, branchName } = {}) {
   const openedMs = toMillis(session.openedAt);
   const sinceMs = toMillis(session.windowStart) ?? windowStartFor(estado, openedMs);
   const { citas, ventas } = await readCobrosDocs(negocioId, scope, { sinceMs, untilMs: Date.now(), sessionId: session.id });
-  const movSnap = await movCol(negocioId).where('sessionId', '==', session.id).get();
-  const salidas = movSnap.docs.map((d) => salidaView({ id: d.id, ...d.data() }));
+  let movDocs = getSessionMovs(negocioId, session.id);
+  if (!movDocs) {
+    const g = movGen(negocioId);
+    const movSnap = await movCol(negocioId).where('sessionId', '==', session.id).get();
+    movDocs = movSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    setSessionMovs(negocioId, session.id, movDocs, g);
+  }
+  const salidas = movDocs.map((m) => salidaView(m));
   const cobros = buildCobros({ citas, ventas });
   const summary = computeCashSummary({ openingFund: session.openingFund, cobros, salidas, paymentMethods });
   return { scope, open: true, session: publicSession(session), paymentMethods, summary, cobros, salidas };
@@ -202,7 +209,7 @@ export async function getCashSession(negocioId, sessionId) {
 
 // ───────────────────────── Apertura ─────────────────────────
 
-export async function openCash(negocioId, { branchId, branchName, openingFund, actor }) {
+async function openCashImpl(negocioId, { branchId, branchName, openingFund, actor }) {
   const fund = parseAmount(openingFund, 'fondo inicial');
   const scope = await resolveScope(negocioId, { branchId, branchName });
   const sesRef = cajasCol(negocioId).doc();
@@ -234,7 +241,7 @@ export async function openCash(negocioId, { branchId, branchName, openingFund, a
 
 // ───────────────────────── Salidas de efectivo ─────────────────────────
 
-export async function addCashOut(negocioId, { branchId, branchName, amount, reason, actor }) {
+async function addCashOutImpl(negocioId, { branchId, branchName, amount, reason, actor }) {
   const monto = parseAmount(amount, 'salida', { allowZero: false });
   const motivo = String(reason || '').trim().slice(0, 120);
   if (motivo.length < 3) throw new CashError(400, 'Escribe el motivo de la salida.', 'REASON_REQUIRED');
@@ -255,7 +262,7 @@ export async function addCashOut(negocioId, { branchId, branchName, amount, reas
 
 // ───────────────────────── Cierre (el sobre) ─────────────────────────
 
-export async function closeCash(negocioId, { branchId, branchName, sessionId, countedCash, envelopeAmount, nextFund, note, actor }) {
+async function closeCashImpl(negocioId, { branchId, branchName, sessionId, countedCash, envelopeAmount, nextFund, note, actor }) {
   const scope = await resolveScope(negocioId, { branchId, branchName });
   const paymentMethods = await getPaymentMethods(negocioId);
 
@@ -305,7 +312,7 @@ export async function closeCash(negocioId, { branchId, branchName, sessionId, co
 
 const EDITABLE = ['countedCash', 'envelopeAmount', 'nextFund', 'note'];
 
-export async function correctCashSession(negocioId, sessionId, { pin, reason, changes = {}, actor }) {
+async function correctCashSessionImpl(negocioId, sessionId, { pin, reason, changes = {}, actor }) {
   const motivo = String(reason || '').trim().slice(0, 300);
   if (motivo.length < 5) throw new CashError(400, 'Explica el motivo de la corrección.', 'REASON_REQUIRED');
 
@@ -385,7 +392,7 @@ export async function correctCashSession(negocioId, sessionId, { pin, reason, ch
  * sucursal está cerrada, la salida queda pendiente y se descuenta de la
  * próxima caja que se abra.
  */
-export async function registerCommissionPayment(negocioId, { barberId, startDate, endDate, method, branchId, actor }) {
+async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, endDate, method, branchId, actor }) {
   if (!barberId) throw new CashError(400, 'Falta el profesional.', 'BARBER_REQUIRED');
   if (!startDate || !endDate) throw new CashError(400, 'Falta el periodo.', 'RANGE_REQUIRED');
   const metodo = String(method || '').trim();
@@ -574,7 +581,7 @@ export async function listCommissionPayments(negocioId, { barberId, startDate, e
  *  - Otro -> efectivo: se crea la salida en la caja abierta de la sucursal (o
  *    queda pendiente para la próxima caja), igual que al pagar con la caja cerrada.
  */
-export async function changeCommissionPaymentMethod(negocioId, paymentId, { method, pin, reason, branchId, actor }) {
+async function changeCommissionPaymentMethodImpl(negocioId, paymentId, { method, pin, reason, branchId, actor }) {
   const metodo = String(method || '').trim();
   if (!isRealPaymentMethod(metodo)) throw new CashError(400, 'Elige el método de pago.', 'METHOD_REQUIRED');
   const motivo = String(reason || '').trim().slice(0, 300);
@@ -669,3 +676,11 @@ export async function changeCommissionPaymentMethod(negocioId, paymentId, { meth
   await dropSaldosSiAntesDelCorte(negocioId, pago0.paidAt).catch(() => {});
   return res;
 }
+
+// Las que escriben movimientos de caja borran los movimientos guardados (movCache.js).
+export const openCash = limpiaMovs(openCashImpl);
+export const addCashOut = limpiaMovs(addCashOutImpl);
+export const closeCash = limpiaMovs(closeCashImpl);
+export const correctCashSession = limpiaMovs(correctCashSessionImpl);
+export const registerCommissionPayment = limpiaMovs(registerCommissionPaymentImpl);
+export const changeCommissionPaymentMethod = limpiaMovs(changeCommissionPaymentMethodImpl);
