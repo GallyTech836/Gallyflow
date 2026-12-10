@@ -41,7 +41,7 @@ export function textWindowMs() {
 }
 const LOCK_MS = 120 * 1000; // vencimiento del turno si el proceso se cae
 const STALE_MS = 10 * 1000; // pendientes con más de esto los retoma el barrido
-const SWEEP_MS = 30 * 1000;
+const SWEEP_MS = 2 * 60 * 1000; // red de seguridad: lo normal se procesa al llegar. Antes 30 s (2.880 lecturas/día aunque no haya nada)
 const MAX_ATTEMPTS = 2; // tras 2 intentos fallidos el mensaje queda 'failed'
 const MAX_LOTES_POR_TURNO = 25;
 const KEEP_DONE_MS = 24 * 60 * 60 * 1000; // ids procesados que se conservan (deduplicación)

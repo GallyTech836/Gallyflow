@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getFirestore } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { getAuth } from 'firebase/auth';
 
 const firebaseConfig = {
@@ -17,6 +17,17 @@ const isStaffRoute = typeof window !== 'undefined' && /^\/barber(\/|$)/.test(win
 const app = isStaffRoute ? initializeApp(firebaseConfig, 'staff') : initializeApp(firebaseConfig);
 const secondaryApp = initializeApp(firebaseConfig, 'Secondary');
 
-export const db = getFirestore(app);
+// Caché local (IndexedDB): al recargar la página, los listeners retoman donde
+// quedaron y Firestore solo cobra lo que cambió (si la última vez fue hace
+// menos de 30 min), en vez de volver a leer todas las citas y clientes.
+// Sin IndexedDB (modo incógnito, etc.) sigue funcionando como antes.
+function crearDb() {
+  try {
+    return initializeFirestore(app, { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+  } catch {
+    return getFirestore(app);
+  }
+}
+export const db = crearDb();
 export const auth = getAuth(app);
 export const secondaryAuth = getAuth(secondaryApp);

@@ -20,10 +20,30 @@ const router = Router();
 // 'finanzas' depende de 'analiticas' (el plan no la puede tener sin Analítica).
 const owner = [identifyRequester, requireSession, requireAuth, requireCapability('finanzas'), requireFinanceSession];
 
-function handle(fn) {
+// Las pantallas de Finanzas y Analítica se recargan seguido y cada lectura
+// recorre todas las citas del mes. Se guarda la respuesta 2 min por negocio;
+// cualquier cambio hecho desde Finanzas la borra al momento.
+const MEMO_MS = 2 * 60 * 1000;
+const memo = new Map();
+const memoKey = (req) => `${req.negocioId}|${req.path}|${JSON.stringify(req.query || {})}`;
+function clearMemo(negocioId) {
+  for (const k of memo.keys()) if (k.startsWith(`${negocioId}|`)) memo.delete(k);
+}
+
+function handle(fn, { cache = false } = {}) {
   return async (req, res) => {
     try {
-      res.status(200).json(await fn(req));
+      if (cache) {
+        const k = memoKey(req);
+        const hit = memo.get(k);
+        if (hit && Date.now() - hit.at < MEMO_MS) return res.status(200).json(hit.data);
+        const data = await fn(req);
+        memo.set(k, { at: Date.now(), data });
+        return res.status(200).json(data);
+      }
+      const data = await fn(req);
+      if (req.method !== 'GET') clearMemo(req.negocioId);
+      res.status(200).json(data);
     } catch (err) {
       if (err instanceof FinanzasError) return res.status(err.status).json({ error: err.message, code: err.code });
       logger.error('[finanzas]', req.method, req.path, err.message);
@@ -55,7 +75,7 @@ router.post('/finanzas/transferencias', ...owner, handle((req) => createTransfer
   note: body(req).note, requestId: body(req).requestId, actor: req.actor,
 })));
 
-router.get('/finanzas/resumen', ...owner, handle((req) => getResumen(req.negocioId, { month: req.query.month })));
+router.get('/finanzas/resumen', ...owner, handle((req) => getResumen(req.negocioId, { month: req.query.month }), { cache: true }));
 
 // Gastos: registrar (pagado o por pagar, que se repite o no), pagar, eliminar.
 router.get('/finanzas/gastos', ...owner, handle((req) => listGastos(req.negocioId)));
@@ -75,7 +95,7 @@ router.delete('/finanzas/gastos/:gastoId', ...owner, handle((req) => deleteGasto
 router.post('/finanzas/fijos/:fijoId/detener', ...owner, handle((req) => stopFijo(req.negocioId, req.params.fijoId, { actor: req.actor })));
 
 // Punto de equilibrio del mes (lo muestra Analítica).
-router.get('/finanzas/equilibrio', ...owner, handle((req) => getEquilibrio(req.negocioId)));
+router.get('/finanzas/equilibrio', ...owner, handle((req) => getEquilibrio(req.negocioId), { cache: true }));
 
 // Compras de inventario: las usa Inventario › Registrar compra. Piden la
 // capacidad 'inventario' (no 'finanzas' ni el PIN de Analítica): solo
