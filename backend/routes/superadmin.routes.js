@@ -22,6 +22,7 @@ import {
   MetricsError, buildMonthReport, buildHistory, setTrackingConfig,
 } from '../services/assistantMetrics/assistantMetricsReport.js';
 import { dayKey } from '../services/assistantMetrics/assistantMetrics.js';
+import { getFirestoreUsage, UsageError } from '../services/firestoreUsage/firestoreUsage.js';
 
 const router = Router();
 
@@ -322,6 +323,18 @@ router.delete('/negocios/:negocioId/eliminar', identifyRequester, requireSuperAd
     return res.status(200).json({ ok: true, ...result });
   } catch (err) {
     return sendDeleteError(res, err, 'cancelar eliminación');
+  }
+});
+
+// GET /api/superadmin/firestore-uso[?refresh=1]
+// Lecturas, escrituras y borrados de hoy contra el límite gratis (Cloud Monitoring).
+router.get('/firestore-uso', identifyRequester, requireSuperAdmin, async (req, res) => {
+  try {
+    return res.status(200).json(await getFirestoreUsage({ force: req.query?.refresh === '1' }));
+  } catch (err) {
+    if (err instanceof UsageError) return res.status(err.status).json({ error: err.message, code: err.code });
+    logger.error('[superadmin] firestore-uso:', err.message);
+    return res.status(500).json({ error: 'No se pudo leer el uso de Firestore.' });
   }
 });
 
