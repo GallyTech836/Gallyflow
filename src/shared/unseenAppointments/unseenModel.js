@@ -9,7 +9,11 @@
 //   - llegó después de la última vez que ese usuario abrió ese día en la agenda.
 // Las marcas se guardan por dispositivo (localStorage), una por día visto.
 
-export const LOOKBACK_DAYS = 21;
+// Ventana de búsqueda del listener. Cada vez que se abre la app (Admin y cada
+// profesional) se leen todas las citas creadas en esta ventana: con 21 días eran
+// ~400 lecturas por apertura en un negocio con movimiento. Una cita creada hace
+// más de 7 días y nunca vista sigue en la agenda, solo sin la marca de "nueva".
+export const LOOKBACK_DAYS = 7;
 
 const pad = (n) => String(n).padStart(2, '0');
 

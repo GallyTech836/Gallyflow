@@ -468,27 +468,51 @@ useEffect(() => {
 // Un solo listener compartido por Agenda, Comisiones y Rendimiento (mismo selector y mismo rango).
 // En Perfil no se usa: no hay listener de citas.
 const citasTabActive = activeTab === "agenda" || activeTab === "comisiones" || activeTab === "rendimiento";
+// Sin permiso para ver citas de otros, el profesional escucha solo las suyas
+// (professionalId, barberId o barber, igual que matchesBarber) y las Pendientes
+// sin asignar, en vez de todas las del negocio. Necesita índices compuestos
+// (campo + date); si falta alguno, vuelve a escuchar todo (como antes) y lo avisa.
+const soloPropias = !staffPerms.viewOthersAppointments && !!activeBarber?.id;
+const [citasSinIndice, setCitasSinIndice] = useState(false);
+const toAppt = (d) => {
+  const data = d.data();
+  return { id: d.id, ...data, service: getApptServiceName(data), status: data.status };
+};
 useEffect(() => {
   if (!negocioId || !citasTabActive) return;
-  const q = query(
-    collection(db, 'negocios', negocioId, 'citas'),
-    where('date', '>=', rangeStart),
-    where('date', '<=', rangeEnd)
-  );
-  const unsub = onSnapshot(q, (snap) => {
-    console.log('[BARBER] citas recibidas:', snap.docs.length);
-    setAppointments(snap.docs.map(d => {
-      const data = d.data();
-      return {
-        id: d.id,
-        ...data,
-        service: getApptServiceName(data),
-        status: data.status
-      };
-    }));
-  });
-  return () => unsub();
-}, [negocioId, citasTabActive, rangeStart, rangeEnd]);
+  const citasRef = collection(db, 'negocios', negocioId, 'citas');
+  const rango = [where('date', '>=', rangeStart), where('date', '<=', rangeEnd)];
+
+  if (!soloPropias || citasSinIndice) {
+    const unsub = onSnapshot(query(citasRef, ...rango), (snap) => {
+      setAppointments(snap.docs.map(toAppt));
+    });
+    return () => unsub();
+  }
+
+  const myId = activeBarber.id;
+  const partes = {};
+  const unir = () => {
+    const porId = new Map();
+    Object.values(partes).forEach((lista) => lista.forEach((a) => porId.set(a.id, a)));
+    setAppointments([...porId.values()]);
+  };
+  const filtros = [
+    ['professionalId', myId],
+    ['barberId', myId],
+    ['barber', myId],
+    ['professionalId', 'pending'], // Pendientes: el profesional las ve si puede hacer el servicio
+  ];
+  const unsubs = filtros.map(([campo, valor], i) => onSnapshot(
+    query(citasRef, where(campo, '==', valor), ...rango),
+    (snap) => { partes[i] = snap.docs.map(toAppt); unir(); },
+    (err) => {
+      console.warn(`[BARBER] falta índice citas(${campo}, date); se escuchan todas las citas.`, err?.message || err);
+      setCitasSinIndice(true);
+    },
+  ));
+  return () => unsubs.forEach((u) => u());
+}, [negocioId, citasTabActive, rangeStart, rangeEnd, soloPropias, citasSinIndice, activeBarber?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
 // --- HORARIOS BLOQUEADOS DEL NEGOCIO (TIEMPO REAL, MISMO RANGO) ---
 // Solo la Agenda usa los bloqueos (grilla, crear cita, bloquear horario).
