@@ -119,10 +119,30 @@ export function promoDeMartes(date) {
  * Citas y bloqueos de un día SIN datos privados (para calcular horarios
  * libres): ni nombre/teléfono del cliente ni el motivo del bloqueo.
  */
+// El link público refresca los horarios ocupados cada pocos segundos por cada
+// cliente con la página abierta, y cada vez leía todas las citas del día. Se
+// guarda la respuesta 20 s por negocio y fecha (la comparten todos los que
+// miran ese día). Una reserva nueva por el link la borra al momento; las demás
+// (Admin, WhatsApp) aparecen en 20 s como mucho, y createPublicBooking igual
+// revisa dentro de una transacción, así que no hay dobles reservas.
+const BUSY_TTL_MS = 20 * 1000;
+const busyCache = new Map();
+export function olvidarOcupados(negocioId, date) { busyCache.delete(`${negocioId}|${date}`); }
+
 export async function listBusyAppointments(negocioId, date) {
   if (!ID_RE.test(String(negocioId || '')) || !FECHA_RE.test(String(date || ''))) {
     throw new BookingError('Datos inválidos.');
   }
+  const key = `${negocioId}|${date}`;
+  const hit = busyCache.get(key);
+  if (hit && Date.now() - hit.at < BUSY_TTL_MS) return hit.data;
+  const data = await leerOcupados(negocioId, date);
+  busyCache.set(key, { at: Date.now(), data });
+  if (busyCache.size > 1000) busyCache.delete(busyCache.keys().next().value);
+  return data;
+}
+
+async function leerOcupados(negocioId, date) {
   const negocioRef = db.collection('negocios').doc(negocioId);
   // Anticipos: las reservas vencidas se cancelan antes de calcular horarios.
   const negocio = (await negocioRef.get()).data() || {};
@@ -226,8 +246,10 @@ export async function createPublicBooking(body, { ahora = new Date() } = {}) {
       ? await createPendingAppointment({ ...datos, candidateIds: r.candidateIds })
       : await createAppointment({ ...datos, professionalId: r.professionalId });
   } catch (err) {
+    olvidarOcupados(r.negocioId, r.date);
     throw new BookingError(err.message || 'No se pudo crear la reserva.', 409, 'UNAVAILABLE');
   }
+  olvidarOcupados(r.negocioId, r.date);
 
   return {
     id: cita.id,

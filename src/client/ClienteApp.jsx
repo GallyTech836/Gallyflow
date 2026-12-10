@@ -309,8 +309,12 @@ export default function App({ negocioSlug, proId } = {}) {
       setBloqueosFecha(selectedDate);
     };
     cargar();
-    const id = setInterval(cargar, 30000);
-    return () => { activo = false; clearInterval(id); };
+    // Cada 60 s y solo con la página a la vista (antes cada 30 s, aunque el
+    // cliente tuviera la pestaña olvidada en segundo plano). Al volver, refresca.
+    const id = setInterval(() => { if (document.visibilityState === 'visible') cargar(); }, 60000);
+    const alVolver = () => { if (document.visibilityState === 'visible') cargar(); };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => { activo = false; clearInterval(id); document.removeEventListener('visibilitychange', alVolver); };
   }, [negocioId, selectedDate, busyTick]);
 
   useEffect(() => {
