@@ -86,6 +86,35 @@ function getRangeBounds(selectedDate, agendaView) {
 // Misma fórmula que la caja y Finanzas: precio final de la cita.
 const ingresoDeCita = (cita) => amountOfCita(cita);
 
+// Lecturas de Analítica guardadas en memoria mientras la app está abierta.
+// Al cambiar de pestaña el componente se desmonta y, al volver, se leían otra
+// vez los últimos 30 días (y el histórico, si se había calculado).
+//  - 30 días: 10 min. Las citas del período abierto (en vivo) se mezclan
+//    encima, así que lo de hoy no queda atrasado.
+//  - Histórico: 30 min. Se puede volver a calcular con el botón.
+const RECIENTES_MS = 10 * 60 * 1000;
+const HISTORICO_MS = 30 * 60 * 1000;
+const lecturasGuardadas = new Map();
+function leerGuardado(clave, ttl) {
+  const hit = lecturasGuardadas.get(clave);
+  return hit && Date.now() - hit.at < ttl ? hit.docs : null;
+}
+function guardar(clave, docs) {
+  lecturasGuardadas.set(clave, { at: Date.now(), docs });
+  if (lecturasGuardadas.size > 20) lecturasGuardadas.delete(lecturasGuardadas.keys().next().value);
+}
+
+// Firma corta de las citas completadas (id + monto): si cambia, el backend no
+// reutiliza el resumen financiero que tenía guardado.
+function firmaCitas(citas) {
+  let h = 5381;
+  let total = 0;
+  const partes = citas.map((c) => `${c.id}:${ingresoDeCita(c)}`).sort();
+  for (const p of partes) for (let i = 0; i < p.length; i++) h = ((h << 5) + h + p.charCodeAt(i)) | 0;
+  citas.forEach((c) => { total += ingresoDeCita(c); });
+  return `${citas.length}-${Math.round(total * 100)}-${(h >>> 0).toString(36)}`;
+}
+
 // `basic` (plan Nexus Control, capacidad registroServicios): vista sencilla de
 // dinero (bruto, comisiones calculadas/pendientes/pagadas, importe para el
 // negocio y detalle por profesional) con los mismos /finance/*. Oculta
@@ -114,12 +143,14 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
   const hace30dias = useMemo(() => formatISODate(new Date(Date.now() - 30 * DIA_MS)), []);
   const hoyStr = useMemo(() => formatISODate(new Date()), []);
 
-  // Al cambiar de negocio o sucursal, el histórico calculado deja de valer.
+  const claveHistorico = `${negocioId}|${selectedBranch}|historico`;
+  // Al cambiar de negocio o sucursal, el histórico calculado deja de valer
+  // (si ya se había calculado hace poco para esa sucursal, se reutiliza).
   useEffect(() => {
-    setHistoryDocs(null);
+    setHistoryDocs(leerGuardado(claveHistorico, HISTORICO_MS));
     setHistoryError('');
     setShowInactive(false);
-  }, [negocioId, selectedBranch]);
+  }, [negocioId, selectedBranch, claveHistorico]);
 
   // "Activos 30 días": consulta acotada a los últimos 30 días. Si el período seleccionado
   // ya los cubre (p. ej. Año actual), se reutilizan las citas ya cargadas: 0 lecturas extra.
@@ -127,6 +158,9 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
   useEffect(() => {
     // Modo registros: las tarjetas de clientes no se muestran, no se lee nada.
     if (registros || !negocioId || !selectedBranch || cubre30d) return;
+    const clave = `${negocioId}|${selectedBranch}|30d|${hace30dias}|${hoyStr}`;
+    const guardado = leerGuardado(clave, RECIENTES_MS);
+    if (guardado) { setRecent30Docs(guardado); return; }
     let cancelled = false;
     getDocs(query(
       collection(db, 'negocios', negocioId, 'citas'),
@@ -134,14 +168,24 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
       where('date', '>=', hace30dias),
       where('date', '<=', hoyStr)
     ))
-      .then((snap) => { if (!cancelled) setRecent30Docs(snap.docs.map((d) => ({ id: d.id, ...d.data() }))); })
+      .then((snap) => {
+        const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        guardar(clave, docs);
+        if (!cancelled) setRecent30Docs(docs);
+      })
       .catch((err) => { console.error('[Analítica] error al leer últimos 30 días:', err); if (!cancelled) setRecent30Docs([]); });
     return () => { cancelled = true; };
   }, [registros, negocioId, selectedBranch, cubre30d, hace30dias, hoyStr]);
 
   const activos30dRecientes = useMemo(() => {
-    const fuente = cubre30d ? reservations : recent30Docs;
+    let fuente = cubre30d ? reservations : recent30Docs;
     if (!fuente) return null;
+    if (!cubre30d && reservations?.length) {
+      // Lo guardado puede tener hasta 10 min: encima van las citas en vivo del período.
+      const porId = new Map(fuente.map((r) => [r.id, r]));
+      reservations.forEach((r) => { if (r?.id) porId.set(r.id, r); });
+      fuente = [...porId.values()];
+    }
     const claves = new Set();
     fuente.forEach((r) => {
       if (r.status !== 'completed' || !r.date || r.date < hace30dias) return;
@@ -161,7 +205,9 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
         where('branch', '==', selectedBranch),
         where('status', '==', 'completed')
       ));
-      setHistoryDocs(snap.docs.map((d) => ({ id: d.id, ...d.data() })));
+      const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      guardar(claveHistorico, docs);
+      setHistoryDocs(docs);
     } catch (err) {
       console.error('[Analítica] error al calcular histórico:', err);
       setHistoryError('No se pudo calcular el histórico. Intenta de nuevo.');
@@ -183,6 +229,7 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
   const canceladasEnRango = todasEnRango.length - citasEnRango.length;
 
   const completadas = useMemo(() => citasEnRango.filter((r) => r.status === 'completed'), [citasEnRango]);
+  const firmaCompletadas = useMemo(() => firmaCitas(completadas), [completadas]);
   // Modo registros: servicios registrados del período (sin anulados) y anulados.
   const registrosEnRango = useMemo(() => citasEnRango.filter(isRegistro).length, [citasEnRango]);
   const anuladosEnRango = useMemo(() => todasEnRango.filter((r) => isRegistro(r) && r.status === 'cancelled').length, [todasEnRango]);
@@ -350,7 +397,7 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
   }, [profesionalesStats, financeCommissions]);
 
   async function loadFinanceData() {
-    const overviewRes = await getFinanceOverview(financeToken, { startDate, endDate, branch: selectedBranch });
+    const overviewRes = await getFinanceOverview(financeToken, { startDate, endDate, branch: selectedBranch, v: firmaCompletadas });
     // Sesión vencida: AdminApp vuelve a bloquear y pide el PIN.
     if (overviewRes.status === 401) {
       onFinanceExpired?.();
@@ -366,7 +413,7 @@ export default function AnalyticsSection({ financeToken = null, onFinanceExpired
       return;
     }
     setExpandedBarberId(barberId);
-    const result = await getFinanceCommissionDetail(financeToken, barberId, { startDate, endDate });
+    const result = await getFinanceCommissionDetail(financeToken, barberId, { startDate, endDate, v: firmaCompletadas });
     setCommissionDetail(result.data);
   }
 

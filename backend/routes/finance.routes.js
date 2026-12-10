@@ -10,6 +10,7 @@ import { requireAuth, requireFinanceSession } from '../middlewares/financeAuth.m
 import { requireCapability } from '../services/capabilities/capabilityService.js';
 import { getFinanceSummary, getFinanceOverview, getComisionesPorProfesional, getDetalleComisionesBarbero } from '../services/finance/financeData.js';
 import { CashError, registerCommissionPayment } from '../services/cash/cashService.js';
+import { movGen } from '../services/cash/movCache.js';
 
 const router = Router();
 
@@ -20,6 +21,27 @@ router.use('/finance', identifyRequester, requireSession);
 // las dos capacidades.
 const requireAnaliticas = requireCapability('analiticas');
 const requireComisiones = requireCapability('comisiones', 'analiticas');
+
+// Analítica pide el resumen cada vez que se abre o cambia de período, y cada
+// pedido recorre todas las citas completadas del rango. Se guarda la respuesta
+// 2 min. La guardada deja de valer antes si:
+//  - se paga una comisión (todo pago pasa por limpiaMovs y sube movGen), o
+//  - cambian las citas completadas que ve el Admin: el front manda `v`, una
+//    firma de esas citas, y forma parte de la clave.
+const MEMO_MS = 2 * 60 * 1000;
+const memo = new Map();
+async function memoizado(req, fn) {
+  const k = `${req.negocioId}|${req.path}|${JSON.stringify(req.query || {})}`;
+  const gen = movGen(req.negocioId);
+  const hit = memo.get(k);
+  if (hit && hit.gen === gen && Date.now() - hit.at < MEMO_MS) return hit.data;
+  const data = await fn();
+  if (gen === movGen(req.negocioId)) {
+    memo.set(k, { at: Date.now(), gen, data });
+    if (memo.size > 500) memo.delete(memo.keys().next().value);
+  }
+  return data;
+}
 
 // set-pin y verify-pin no exigen 'analiticas': el mismo PIN desbloquea
 // otros módulos (Barberos, Servicios...) en planes sin Analítica. Los datos
@@ -62,7 +84,7 @@ router.post('/finance/verify-pin', requireAuth, financePinRateLimit, async (req,
 router.get('/finance/summary', requireAuth, requireAnaliticas, requireFinanceSession, async (req, res) => {
   try {
     const { startDate, endDate, branch } = req.query;
-    const data = await getFinanceSummary(req.negocioId, { startDate, endDate, branch });
+    const data = await memoizado(req, () => getFinanceSummary(req.negocioId, { startDate, endDate, branch }));
     res.status(200).json(data);
   } catch (err) {
     logger.error('[finance]', err.message); res.status(500).json({ error: 'Error interno.' });
@@ -72,7 +94,7 @@ router.get('/finance/summary', requireAuth, requireAnaliticas, requireFinanceSes
 router.get('/finance/overview', requireAuth, requireAnaliticas, requireFinanceSession, async (req, res) => {
   try {
     const { startDate, endDate, branch } = req.query;
-    const data = await getFinanceOverview(req.negocioId, { startDate, endDate, branch });
+    const data = await memoizado(req, () => getFinanceOverview(req.negocioId, { startDate, endDate, branch }));
     res.status(200).json(data);
   } catch (err) {
     logger.error('[finance]', err.message); res.status(500).json({ error: 'Error interno.' });
@@ -82,7 +104,7 @@ router.get('/finance/overview', requireAuth, requireAnaliticas, requireFinanceSe
 router.get('/finance/commissions', requireAuth, requireComisiones, requireFinanceSession, async (req, res) => {
   try {
     const { startDate, endDate, branch } = req.query;
-    const data = await getComisionesPorProfesional(req.negocioId, { startDate, endDate, branch });
+    const data = await memoizado(req, () => getComisionesPorProfesional(req.negocioId, { startDate, endDate, branch }));
     res.status(200).json(data);
   } catch (err) {
     logger.error('[finance]', err.message); res.status(500).json({ error: 'Error interno.' });
@@ -92,7 +114,7 @@ router.get('/finance/commissions', requireAuth, requireComisiones, requireFinanc
 router.get('/finance/commissions/:barberId', requireAuth, requireComisiones, requireFinanceSession, async (req, res) => {
   try {
     const { startDate, endDate } = req.query;
-    const data = await getDetalleComisionesBarbero(req.negocioId, req.params.barberId, { startDate, endDate });
+    const data = await memoizado(req, () => getDetalleComisionesBarbero(req.negocioId, req.params.barberId, { startDate, endDate }));
     res.status(200).json(data);
   } catch (err) {
     logger.error('[finance]', err.message); res.status(500).json({ error: 'Error interno.' });

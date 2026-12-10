@@ -256,15 +256,36 @@ const [activeTab, setActiveTab] = useState('agenda');
   }, [negocioId]);
 
   const {servicios: services, agregarServicio, editarServicio, eliminarServicio } = useServicios(negocioId);
+  // Listado de clientes: se carga recién cuando hace falta (pestaña Clientes,
+  // Inventario, Registros o Analítica, agendar/editar una cita, registrar un
+  // servicio o abrir una ficha), no al abrir el panel. Antes cada apertura del
+  // Admin leía TODOS los clientes del negocio aunque no se usaran.
   const [clients, setClients] = useState([]);
+  const [needClients, setNeedClients] = useState(false);
+  const clientsRef = useRef({ ready: false, list: [] });
   useEffect(() => {
-    if (!negocioId) return;
+    clientsRef.current = { ready: false, list: [] };
+    setClients([]);
+    setNeedClients(false);
+  }, [negocioId]);
+  useEffect(() => {
+    if (!negocioId || !needClients) return;
     const ref = collection(db, 'negocios', negocioId, 'clientes');
     const unsub = onSnapshot(ref, (snap) => {
-      setClients(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+      const list = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+      clientsRef.current = { ready: true, list };
+      setClients(list);
     });
     return () => unsub();
-  }, [negocioId]);
+  }, [negocioId, needClients]);
+  // Para guardar: si la lista todavía no llegó, se lee una vez (así nunca se
+  // crea un cliente duplicado por no tener la lista a mano).
+  const ensureClients = async () => {
+    if (clientsRef.current.ready) return clientsRef.current.list;
+    setNeedClients(true);
+    const snap = await getDocs(collection(db, 'negocios', negocioId, 'clientes'));
+    return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+  };
   // citas / horariosBloqueados se cargan según el selector y la pestaña activa (ver "CONSULTAS DE citas" más abajo)
   const [reservations, setReservations] = useState([]);
   const [blockouts, setBlockouts] = useState([]);
@@ -414,6 +435,13 @@ const { heroConfig } = useHeroConfig(negocioId);
   const [serviceTab, setServiceTab] = useState('Todos');
   const [editingServiceId, setEditingServiceId] = useState(null);
   const [selectedClientId, setSelectedClientId] = useState(null);
+  // Lo que usa la lista de clientes la pide al abrirse (ver "Listado de clientes").
+  const CLIENT_TABS = ['clients', 'inventory', 'registros', 'reports'];
+  const CLIENT_MODALS = ['add-reservation', 'edit-reservation'];
+  useEffect(() => {
+    if (CLIENT_TABS.includes(activeTab) || CLIENT_MODALS.includes(activeModal) || registroModalOpen || selectedClientId) setNeedClients(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, activeModal, registroModalOpen, selectedClientId]);
 
   const [newService, setNewService] = useState({ 
     name: '', 
@@ -1706,7 +1734,7 @@ const { heroConfig } = useHeroConfig(negocioId);
     if (!(await confirmOutsideHours({ date: newReservation.date, time: newReservation.time, duration, professionalId: targetProfessionalId }))) return;
 
     const phoneId = (newReservation.phone || 'sin-telefono').replace(/[^0-9]/g, '') || 'sin-telefono';
-    let clientObj = clients.find(c => c.name.toLowerCase() === newReservation.clientName.toLowerCase());
+    let clientObj = (await ensureClients()).find(c => (c.name || '').toLowerCase() === newReservation.clientName.toLowerCase());
     if (!clientObj) {
       clientObj = {
         id: phoneId,
@@ -1811,8 +1839,9 @@ const { heroConfig } = useHeroConfig(negocioId);
     // se buscaba de nuevo por nombre y, con dos clientes del mismo nombre, la cita
     // podía quedar en la ficha del otro. Sin clientId, se busca por nombre o se crea.
     const phoneId = (draft.phone || 'sin-telefono').replace(/[^0-9]/g, '') || 'sin-telefono';
-    const byId = draft.clientId ? clients.find(c => c.id === draft.clientId) : null;
-    const byName = byId ? null : clients.find(c => (c.name || '').toLowerCase() === (draft.clientName || '').trim().toLowerCase());
+    const clientList = await ensureClients();
+    const byId = draft.clientId ? clientList.find(c => c.id === draft.clientId) : null;
+    const byName = byId ? null : clientList.find(c => (c.name || '').toLowerCase() === (draft.clientName || '').trim().toLowerCase());
     const existingClient = byId || byName;
     const clientObj = existingClient
       ? { ...existingClient, visits: (existingClient.visits || 0) + 1, lastVisit: draft.date }
@@ -2168,7 +2197,7 @@ const { heroConfig } = useHeroConfig(negocioId);
       bumpCitasTick();
       // Descuenta la visita del cliente (se había sumado al crear la cita).
       if (targetReservation?.clientId) {
-        const clientDoc = clients.find(c => c.id === targetReservation.clientId);
+        const clientDoc = (await ensureClients()).find(c => c.id === targetReservation.clientId);
         if (clientDoc) {
           const newVisits = Math.max(0, (clientDoc.visits || 0) - 1);
           setDoc(doc(db, 'negocios', negocioId, 'clientes', clientDoc.id), { visits: newVisits }, { merge: true }).catch(() => {});

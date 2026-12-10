@@ -5,15 +5,29 @@ import { amountOfCita } from '../cash/cashModel.js';
 async function getCitasEnRango(negocioId, startDate, endDate, branch) {
   const citasRef = db.collection('negocios').doc(negocioId).collection('citas');
   // Solo se leen citas completadas (índice compuesto: status ASC + date ASC).
-  const query = citasRef
+  const base = citasRef
     .where('status', '==', 'completed')
     .where('date', '>=', startDate)
     .where('date', '<=', endDate);
-  const snap = await query.get();
-  let citas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-  if (branch && branch !== 'all') {
-    citas = citas.filter((c) => c.branch === branch);
+  const porSucursal = branch && branch !== 'all';
+  if (porSucursal) {
+    // Con sucursal se filtra en la consulta (índice branch + status + date):
+    // antes se leían las citas de TODAS las sucursales y se descartaban acá.
+    try {
+      const snap = await citasRef
+        .where('branch', '==', branch)
+        .where('status', '==', 'completed')
+        .where('date', '>=', startDate)
+        .where('date', '<=', endDate)
+        .get();
+      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch {
+      // Sin ese índice: se lee como antes y se filtra en memoria.
+    }
   }
+  const snap = await base.get();
+  let citas = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  if (porSucursal) citas = citas.filter((c) => c.branch === branch);
   return citas;
 }
 

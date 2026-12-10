@@ -36,8 +36,11 @@ export async function getFinanceSummary(sessionToken, { startDate, endDate, bran
 }
 
 // Resumen + comisiones en una sola llamada (una sola lectura en el backend).
-export async function getFinanceOverview(sessionToken, { startDate, endDate, branch }) {
+// `v`: firma de las citas completadas que ve el Admin. El backend guarda la
+// respuesta 2 min; si la firma cambia, la vuelve a calcular.
+export async function getFinanceOverview(sessionToken, { startDate, endDate, branch, v }) {
   const params = new URLSearchParams({ startDate, endDate, branch: branch || 'all' });
+  if (v) params.set('v', v);
   const res = await fetch(`${BASE_URL}/finance/overview?${params}`, {
     headers: await authHeaders({ 'x-finance-session': sessionToken }),
   });
@@ -52,8 +55,9 @@ export async function getFinanceCommissions(sessionToken, { startDate, endDate, 
   return { ok: res.ok, status: res.status, data: await res.json() };
 }
 
-export async function getFinanceCommissionDetail(sessionToken, barberId, { startDate, endDate }) {
+export async function getFinanceCommissionDetail(sessionToken, barberId, { startDate, endDate, v }) {
   const params = new URLSearchParams({ startDate, endDate });
+  if (v) params.set('v', v);
   const res = await fetch(`${BASE_URL}/finance/commissions/${barberId}?${params}`, {
     headers: await authHeaders({ 'x-finance-session': sessionToken }),
   });
