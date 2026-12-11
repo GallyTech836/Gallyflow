@@ -126,33 +126,92 @@ export async function getAggregateFromServer(q, spec) {
   return snap;
 }
 
-// onSnapshot acepta (ref, observer), (ref, opciones, observer),
-// (ref, onNext, onError?, onComplete?) o (ref, opciones, onNext, ...).
-// Se envuelve solo el "onNext" y se cuenta lo que llegó del servidor:
-// documentos nuevos o cambiados (los que no cambiaron no se cobran).
-export function onSnapshot(ref, ...args) {
-  let label;
-  const medir = (snap) => {
+// ── Pantallas en tiempo real ────────────────────────────────────────
+//
+// La llamada de la pantalla NO se toca: se pasa tal cual a Firebase.
+// Aparte, el medidor abre su propio oyente de la MISMA consulta con
+// includeMetadataChanges. El SDK agrupa los oyentes de una misma consulta en
+// una sola conexión con el servidor, así que esto no genera lecturas nuevas;
+// solo permite ver cuándo la lista se sincroniza con el servidor.
+//
+// Qué se cuenta (lo que Firebase cobra):
+//  - Al sincronizar con el servidor tras abrir o reconectar: si pasaron más
+//    de 30 min desde la última vez (o nunca), la lista completa; si no, solo
+//    lo que cambió.
+//  - Después, cada documento nuevo o modificado que llegue.
+const RESYNC_MS = 30 * 60 * 1000;
+const ultimaSync = new Map(); // etiqueta -> ms de la última sync con el servidor
+
+function leerUltimaSync(label) {
+  if (ultimaSync.has(label)) return ultimaSync.get(label);
+  try {
+    const v = Number(localStorage.getItem(`medidor:sync:${label}`));
+    return Number.isFinite(v) && v > 0 ? v : 0;
+  } catch { return 0; }
+}
+function guardarUltimaSync(label, ms) {
+  const previo = ultimaSync.get(label) || 0;
+  ultimaSync.set(label, ms);
+  // Al disco como mucho una vez por minuto por consulta.
+  if (ms - previo < 60 * 1000) return;
+  try { localStorage.setItem(`medidor:sync:${label}`, String(ms)); } catch { /* nada */ }
+}
+
+// Clave de sincronización: etiqueta + filtros de la consulta, para que dos
+// consultas distintas sobre la misma colección no se confundan.
+function claveSync(ref, label) {
+  try {
+    const q = ref?._query;
+    if (!q) return label;
+    const extra = JSON.stringify([q.filters, q.explicitOrderBy, q.limit, q.startAt, q.endAt]);
+    let h = 5381;
+    for (let i = 0; i < extra.length; i++) h = ((h << 5) + h + extra.charCodeAt(i)) | 0;
+    return `${label}#${(h >>> 0).toString(36)}`;
+  } catch { return label; }
+}
+
+function crearMedidorVivo(ref) {
+  const label = `vivo:${etiqueta(ref)}`;
+  const clave = claveSync(ref, label);
+  let sincronizado = false; // ¿el último snapshot venía del servidor?
+  let pendiente = false;
+  return (snap) => {
     try {
       const m = snap?.metadata;
-      if (!m || m.fromCache || m.hasPendingWrites) return;
-      label = label || etiqueta(ref);
-      if (typeof snap.docChanges === 'function') sumar(`vivo:${label}`, snap.docChanges().length);
-      else sumar(`vivo:${label}`, 1);
-    } catch { /* nada */ }
-  };
-  try {
-    const i = args.findIndex((a) => typeof a === 'function' || (a && typeof a.next === 'function'));
-    if (i >= 0) {
-      const a = args[i];
-      if (typeof a === 'function') {
-        args[i] = (snap) => { medir(snap); return a(snap); };
-      } else {
-        args[i] = { ...a, next: (snap) => { medir(snap); return a.next(snap); } };
-        if (a.error) args[i].error = a.error.bind(a);
-        if (a.complete) args[i].complete = a.complete.bind(a);
+      if (!m) return;
+      if (m.fromCache) { sincronizado = false; return; }
+      const ahora = Date.now();
+      const esLista = typeof snap.docChanges === 'function';
+      if (!sincronizado) {
+        // Recién sincronizó con el servidor (apertura o reconexión).
+        const viejo = ahora - leerUltimaSync(clave) > RESYNC_MS;
+        const n = viejo
+          ? (esLista ? Math.max(1, snap.size) : 1)
+          : (esLista ? snap.docChanges().length : 0);
+        sumar(label, n);
+      } else if (!m.hasPendingWrites && !pendiente) {
+        // Ya en vivo: solo cuenta lo que llegó nuevo o cambiado.
+        sumar(label, esLista ? snap.docChanges().length : 1);
       }
+      sincronizado = true;
+      pendiente = !!m.hasPendingWrites;
+      guardarUltimaSync(clave, ahora);
+    } catch { /* el medidor nunca interrumpe la app */ }
+  };
+}
+
+export function onSnapshot(ref, ...args) {
+  // 1) La pantalla: exactamente la misma llamada de siempre.
+  const unsubApp = fsOnSnapshot(ref, ...args);
+  // 2) El medidor: oyente aparte sobre la misma consulta (sin lecturas extra).
+  let unsubMedidor = null;
+  try {
+    if (activo) {
+      unsubMedidor = fsOnSnapshot(ref, { includeMetadataChanges: true }, crearMedidorVivo(ref), () => {});
     }
-  } catch { /* si algo falla, se llama sin medir */ }
-  return fsOnSnapshot(ref, ...args);
+  } catch { unsubMedidor = null; }
+  return () => {
+    try { unsubMedidor?.(); } catch { /* nada */ }
+    return unsubApp();
+  };
 }
