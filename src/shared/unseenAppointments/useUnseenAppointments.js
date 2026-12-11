@@ -8,7 +8,13 @@
 //     isCountable,        // (cita) => bool, estable (useCallback)
 //     agendaOpen,         // la pestaña Agenda está a la vista
 //     visibleDates,       // días que se ven ahora en la agenda (YYYY-MM-DD)
+//     ownFilters,         // opcional: [['professionalId', id], ...] lee solo esas citas
 //   });
+//
+// ownFilters (app de profesional): en vez de todas las citas nuevas del
+// negocio, un listener por filtro (campo == valor, createdAt >= corte) y se
+// juntan por id. Necesita índices (campo + createdAt). Si falta alguno, se
+// vuelve a la consulta de todo el negocio, como antes: el aviso no se pierde.
 //   unseen.total, unseen.byDate['2026-12-05']
 
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -41,7 +47,7 @@ function usePageVisible() {
 
 const EMPTY = { total: 0, byDate: {}, ids: [], items: [] };
 
-export function useUnseenAppointments({ negocioId, userKey, enabled = true, isCountable, agendaOpen = false, visibleDates = [] }) {
+export function useUnseenAppointments({ negocioId, userKey, enabled = true, isCountable, agendaOpen = false, visibleDates = [], ownFilters = null }) {
   const active = !!(enabled && negocioId && userKey);
   const key = active ? storageKey(negocioId, userKey) : null;
   const [marks, setMarks] = useState(null);
@@ -59,16 +65,42 @@ export function useUnseenAppointments({ negocioId, userKey, enabled = true, isCo
 
   // Citas creadas desde la ventana de búsqueda (se fija al abrir la app).
   const cutoff = useMemo(() => (marks ? queryCutoff(marks) : null), [key, !!marks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filtrosKey = Array.isArray(ownFilters) && ownFilters.length ? JSON.stringify(ownFilters) : '';
+  const [sinIndice, setSinIndice] = useState(false);
   useEffect(() => {
     if (!active || !cutoff) { setCitas([]); return undefined; }
-    const q = query(collection(db, 'negocios', negocioId, 'citas'), where('createdAt', '>=', cutoff));
-    const unsub = onSnapshot(
-      q,
-      (snap) => setCitas(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-      (err) => console.warn('[unseen] no se pudieron leer las citas nuevas:', err.message),
-    );
-    return () => unsub();
-  }, [active, negocioId, cutoff]);
+    const citasCol = collection(db, 'negocios', negocioId, 'citas');
+
+    if (!filtrosKey || sinIndice) {
+      const q = query(citasCol, where('createdAt', '>=', cutoff));
+      const unsub = onSnapshot(
+        q,
+        (snap) => setCitas(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+        (err) => console.warn('[unseen] no se pudieron leer las citas nuevas:', err.message),
+      );
+      return () => unsub();
+    }
+
+    // Solo las citas de este profesional (una consulta por campo, se juntan por id).
+    const filtros = JSON.parse(filtrosKey);
+    const partes = filtros.map(() => null);
+    let cancelado = false;
+    const publicar = () => {
+      if (cancelado || partes.some((p) => p === null)) return;
+      const porId = new Map();
+      partes.forEach((lista) => lista.forEach((c) => porId.set(c.id, c)));
+      setCitas([...porId.values()]);
+    };
+    const unsubs = filtros.map(([campo, valor], i) => onSnapshot(
+      query(citasCol, where(campo, '==', valor), where('createdAt', '>=', cutoff)),
+      (snap) => { partes[i] = snap.docs.map((d) => ({ id: d.id, ...d.data() })); publicar(); },
+      (err) => {
+        console.warn(`[unseen] falta índice (${campo} + createdAt), se usa la consulta de todo el negocio:`, err.message);
+        if (!cancelado) setSinIndice(true);
+      },
+    ));
+    return () => { cancelado = true; unsubs.forEach((u) => u()); };
+  }, [active, negocioId, cutoff, filtrosKey, sinIndice]);
 
   const unseen = useMemo(() => {
     if (!active || !marks) return EMPTY;

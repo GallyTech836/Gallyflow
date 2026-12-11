@@ -1023,6 +1023,11 @@ const fetchByDate = async (subcollection, date) => {
   const unseenVisibleDates = useMemo(() => (
     selectedRange === "Día" ? [selectedDate] : selectedRange === "Semana" ? currentWeekDays : []
   ), [selectedRange, selectedDate, currentWeekDays]);
+  // Solo cuenta citas de este profesional, así que solo se leen esas
+  // (los mismos tres campos que mira matchesBarber).
+  const unseenOwnFilters = useMemo(() => (
+    myBarberId ? [['professionalId', myBarberId], ['barberId', myBarberId], ['barber', myBarberId]] : null
+  ), [myBarberId]);
   const unseen = useUnseenAppointments({
     negocioId,
     userKey: barberUser?.id,
@@ -1030,6 +1035,7 @@ const fetchByDate = async (subcollection, date) => {
     isCountable: isUnseenCountable,
     agendaOpen: agendaTab,
     visibleDates: unseenVisibleDates,
+    ownFilters: unseenOwnFilters,
   });
 
   // --- FILTRADO AVANZADO DE VISTAS (Día, Semana, Mes, Año) ---
