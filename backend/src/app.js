@@ -19,6 +19,7 @@ import anticiposRoutes from '../routes/anticipos.routes.js';
 import serviciosRegistradosRoutes from '../routes/serviciosRegistrados.routes.js';
 import subscriptionNoticeRoutes from '../routes/subscriptionNotice.routes.js';
 import registroRoutes from '../routes/registro.routes.js';
+import metricasRoutes from '../routes/metricas.routes.js';
 import { modoAhorroMiddleware } from '../utils/modoAhorro.js';
 import mcpRoutes from '../routes/mcp.routes.js';
 
@@ -70,6 +71,7 @@ app.use('/api', anticiposRoutes);
 app.use('/api', serviciosRegistradosRoutes);
 app.use('/api', subscriptionNoticeRoutes);
 app.use('/api', registroRoutes);
+app.use('/api', metricasRoutes);
 // Conector de Claude (MCP): POST /mcp con cabecera x-api-key.
 app.use(mcpRoutes);
 
