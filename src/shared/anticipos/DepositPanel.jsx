@@ -1,5 +1,5 @@
 // DepositPanel.jsx — El anticipo dentro del modal de la reserva.
-//   Espera anticipo  -> Confirmar anticipo / Rechazar (solo el dueño)
+//   Espera anticipo  -> Confirmar anticipo / No pagó correctamente (solo el dueño)
 //   Pagado           -> cuánto pagó; al completar se cobra solo el saldo
 //   Cancelada+pagado -> el dueño decide: Devolver / Quedármelo
 // El barbero lo ve, pero no tiene botones (onAction llega solo para el dueño).
@@ -61,7 +61,7 @@ export default function DepositPanel({ appointment, savedStatus, onAction = null
       actions = (
         <>
           <Button size="sm" loading={busy === 'c'} onClick={() => run('c', 'confirm')}>Confirmar anticipo</Button>
-          <Button size="sm" variant="secondary" loading={busy === 'r'} onClick={() => run('r', 'reject')}>Rechazar</Button>
+          <Button size="sm" variant="secondary" loading={busy === 'r'} onClick={() => run('r', 'reject')}>No pagó correctamente</Button>
         </>
       );
     }
