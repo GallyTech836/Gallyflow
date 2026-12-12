@@ -2416,8 +2416,8 @@ const { heroConfig } = useHeroConfig(negocioId);
       triggerToast('Espera a que termine de subirse la foto.', 'error');
       return false;
     }
-    if (!newBarber.firstName.trim() || !newBarber.lastName.trim()) {
-      triggerToast('Por favor completa el nombre y apellido.', 'error');
+    if (!newBarber.firstName.trim()) {
+      triggerToast('Por favor completa el nombre.', 'error');
       return false;
     }
         // Al editar, la contraseña vacía significa "no cambiarla".
@@ -2540,13 +2540,13 @@ const { heroConfig } = useHeroConfig(negocioId);
         return customPrice === null ? rest : { ...rest, customPrice };
       });
       const credencial = newBarber.password
-        ? { name: newBarber.firstName + ' ' + newBarber.lastName, username: newBarber.username, password: newBarber.password }
+        ? { name: `${newBarber.firstName.trim()} ${(newBarber.lastName || '').trim()}`.trim(), username: newBarber.username, password: newBarber.password }
         : null;
     if (editingBarberId) {
       const updatedData = {
-        firstName: newBarber.firstName,
-        lastName: newBarber.lastName,
-        name: `${newBarber.firstName} ${newBarber.lastName}`,
+        firstName: newBarber.firstName.trim(),
+        lastName: (newBarber.lastName || '').trim(),
+        name: `${newBarber.firstName.trim()} ${(newBarber.lastName || '').trim()}`.trim(),
         branch: newBarber.branch,
         username: newBarber.username,
         pin: newBarber.pin,
@@ -2576,8 +2576,8 @@ const { heroConfig } = useHeroConfig(negocioId);
         // Alta por backend: valida el límite de profesionales del plan y crea
         // el perfil + usuarios/{id} en una sola transacción.
         const created = await createProfessional({
-          firstName: newBarber.firstName,
-          lastName: newBarber.lastName,
+          firstName: newBarber.firstName.trim(),
+          lastName: (newBarber.lastName || '').trim(),
           username: newBarber.username,
           branch: newBarber.branch,
           pin: newBarber.pin,
@@ -4627,10 +4627,9 @@ const { heroConfig } = useHeroConfig(negocioId);
                         />
                       </div>
                       <div>
-                        <label className="text-xs text-nexus-text-secondary font-bold block mb-1">Apellido *</label>
+                        <label className="text-xs text-nexus-text-secondary font-bold block mb-1">Apellido <span className="font-normal">(opcional)</span></label>
                         <input 
                           type="text" 
-                          required
                           placeholder="Ej. Méndez"
                           value={newBarber.lastName}
                           onChange={(e) => setNewBarber(prev => ({ ...prev, lastName: e.target.value }))}

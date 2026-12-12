@@ -184,7 +184,7 @@ export function sanitizeRegistro(raw) {
   if (!profesionales.some((p) => p.active)) errors.push('Agrega al menos un profesional activo.');
   profesionales.forEach((p, i) => {
     const label = `${p.firstName} ${p.lastName}`.trim() || `Profesional ${i + 1}`;
-    if (!p.firstName || !p.lastName) errors.push(`Profesional ${i + 1}: faltan el nombre o el apellido.`);
+    if (!p.firstName) errors.push(`Profesional ${i + 1}: falta el nombre.`);
     if (!branchNames.has(p.branch)) errors.push(`${label}: la sucursal no existe.`);
     if (p.active && !p.services.length) errors.push(`${label}: elige al menos un servicio.`);
     p.availability.forEach((d) => { if (d.status === 'Disponible' && toMin(d.start) >= toMin(d.end)) errors.push(`${label}, ${d.day}: el fin debe ser después del inicio.`); });

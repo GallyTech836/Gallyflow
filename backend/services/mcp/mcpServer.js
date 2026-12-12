@@ -92,7 +92,7 @@ const DATA_SCHEMA = {
       items: {
         type: 'object',
         properties: {
-          tempId: { type: 'string' }, firstName: { type: 'string' }, lastName: { type: 'string' },
+          tempId: { type: 'string' }, firstName: { type: 'string' }, lastName: { type: 'string', description: 'Opcional' },
           branch: { type: 'string', description: 'Nombre EXACTO de una de las sucursales' },
           active: { type: 'boolean' },
           services: {
@@ -115,7 +115,7 @@ const DATA_SCHEMA = {
             items: { type: 'object', properties: { day: DIA, status: { type: 'string', enum: ['Disponible', 'Descanso'] }, start: HORA, end: HORA }, required: ['day', 'status'] },
           },
         },
-        required: ['tempId', 'firstName', 'lastName', 'branch', 'services'],
+        required: ['tempId', 'firstName', 'branch', 'services'],
       },
     },
   },
@@ -163,7 +163,7 @@ export function resumenSolicitud(data) {
     `Servicios (${data.servicios.length}):`,
     ...data.servicios.map((s) => `  - ${s.name}: ${s.priceVariable ? 'desde ' : ''}Bs ${s.price} · ${s.duration} min · ${s.availableDays.length === 7 ? 'todos los días' : s.availableDays.join(', ')}`),
     `Profesionales (${data.profesionales.length}):`,
-    ...data.profesionales.map((p) => `  - ${p.firstName} ${p.lastName}${p.active ? '' : ' (inactivo)'} · ${p.branch} · ${p.services.map((a) => nombreSvc[a.serviceId] + (a.customPrice !== null ? ` (Bs ${a.customPrice})` : '')).join(', ')}`),
+    ...data.profesionales.map((p) => `  - ${`${p.firstName} ${p.lastName || ""}`.trim()}${p.active ? '' : ' (inactivo)'} · ${p.branch} · ${p.services.map((a) => nombreSvc[a.serviceId] + (a.customPrice !== null ? ` (Bs ${a.customPrice})` : '')).join(', ')}`),
   ].filter(Boolean).join('\n');
 }
 
