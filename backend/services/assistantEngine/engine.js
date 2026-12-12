@@ -29,8 +29,9 @@ import { getServicePriceRange, buildCitaServices, formatPriceRange, summarizeCit
 import { applyPromotions, resolveBranchId } from '../pricing/promotionPricing.js';
 import {
   esMensajeDeAnuncio, pideServicios, pideUbicacion, textoUbicacion,
-  paginaServicios, filaServicio, datosServicio, buscarServicios, SERVICIOS_POR_PAGINA,
+  paginaServicios, filaServicio, datosServicio, buscarServicios, SERVICIOS_POR_PAGINA, normalizarTexto,
 } from './infoNegocio.js';
+import { categoriesEnabledFor, groupServicesByCategory } from './serviceCategories.js';
 import { crearVoz, aplicarVoz } from './personalidad.js';
 import { findClosure, findSpecialHours, isClosedOn } from '../appointments/closedDays.js';
 import { activeFields, askFor, cleanFieldValue, validateIntake, formatIntakeValue } from '../bookingForms/bookingFormModel.js';
@@ -46,6 +47,8 @@ const DIAS_A_BUSCAR = 14;
 const FLUJOS_CON_LISTA = new Set(['choosing_service', 'choosing_extra_service', 'choosing_staff', 'choosing_date', 'choosing_time']);
 const CONVERSATION_TIMEOUT_MS = 30 * 60 * 1000; // 30 min sin responder => se reinicia
 const HUMAN_HANDOFF_MS = 2 * 60 * 60 * 1000; // 2 h en que el bot no responde tras pedir hablar con alguien
+// Fila fija de la lista de servicios de una categoría (salón).
+const VOLVER_CATEGORIAS = { id: 'cat:volver', title: 'Ver otras categorías', description: 'Volver a la lista' };
 const SIN_PREFERENCIA = { preferredStaffId: null, proUnavailable: null, excludeStaffId: null, pickDate: false, todayNoticeShown: false };
 const CAMBIO_MIN_HORAS_DEFAULT = 2; // anticipación mínima para cancelar/reprogramar (assistantConfig.changeMinHours)
 
@@ -757,7 +760,7 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
 
   // "cancelar", "quiero cancelar"... cancela la operación en curso, nunca una
   // cita ya agendada (eso lo ve el equipo con «Hablar con alguien»).
-  if (!/^(svc:|info_)/i.test(texto) && INTENCION_CANCELAR.test(texto)) {
+  if (!/^(svc:|cat:|info_)/i.test(texto) && INTENCION_CANCELAR.test(texto)) {
     const { tl, g } = context.terms;
     const flujo = conversation.currentFlow;
     const reprogramando = Boolean(conversation.rescheduleCitaId);
@@ -788,7 +791,7 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     // Frases libres ("quiero cancelar mi cita", "necesito reprogramar", "cambiar la
   // hora de mi cita"...) en cualquier paso: si tiene citas próximas, va directo
   // a cancelar o reprogramar. No aplica mientras confirma algo o da su nombre.
-  const esBoton = /^(cita_|si_|no_|svc:|info_)/i.test(texto); // ids de botones, no frases
+  const esBoton = /^(cita_|si_|no_|svc:|cat:|info_)/i.test(texto); // ids de botones, no frases
   const intencion = !esBoton && !FLUJOS_SIN_INTENCION.has(conversation.currentFlow) && INTENCION_REPROGRAMAR.test(texto);
   if (intencion) {
     const citas = (await findUpcomingCitas(negocioId, phone, ahoraNegocio())).map(resumenCita);
@@ -836,6 +839,9 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
       if (infoSvc) return agendarServicioInfo(infoSvc[1]);
       const infoMas = texto.match(/^info_mas\|(\d+)$/);
       if (infoMas) return responder(mensajeServiciosYPrecios(Number(infoMas[1])), conversation);
+      // Salón: una categoría de «Servicios y precios» (y su página).
+      const infoCat = texto.match(/^info_cat\|(.+)\|(\d+)$/);
+      if (infoCat) return responder(mensajeServiciosYPrecios(Number(infoCat[2]), infoCat[1]), conversation);
       if (/^info_ubicacion$/i.test(texto)) return responder(mensajeUbicacion(), conversation);
       if (/^2$|hablar|persona|humano|asesor|ayuda/i.test(texto)) {
         return hablarConAlguien();
@@ -887,16 +893,22 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     }
 
     case 'choosing_service': {
-      const servicios = serviciosDelPaso();
+      const navCat = await navegarCategorias(texto, serviciosDelPaso());
+      if (navCat) return navCat;
+      const gruposPaso = gruposDe(serviciosDelPaso());
+      const abiertoPaso = grupoAbierto(gruposPaso);
+      // Dentro de una categoría, los números son los de esa lista.
+      const servicios = abiertoPaso ? abiertoPaso.services : serviciosDelPaso();
       // Toque en la lista: id estable del servicio ("svc:<id>"). Escrito a mano: número(s) de la lista.
       const porId = texto.match(/^svc:(.+)$/);
       let elegidos;
       if (porId) {
-        const s = servicios.find((x) => String(x.id) === porId[1]);
+        const s = serviciosDelPaso().find((x) => String(x.id) === porId[1]);
         if (!s) return responder(prefijo(`Esa opción ya no está disponible.`, mensajeServicios(context)), conversation);
         elegidos = [s];
       } else {
-        const indices = parsearIndices(texto, servicios.length);
+        // En la lista de categorías un número es una categoría (ya resuelto arriba).
+        const indices = gruposPaso && !abiertoPaso ? null : parsearIndices(texto, servicios.length);
         if (indices) {
           elegidos = indices.map((i) => servicios[i]);
         } else {
@@ -912,8 +924,9 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
           if (ES_PREGUNTA.test(texto)) return sinEntenderEnPaso(mensajeServicios(context));
           // Nombre escrito: "barba" elige Barba (no "Corte + Barba"); "corte" con dos
           // servicios posibles pregunta cuál, solo con esos.
-          const exacto = servicioExacto(texto, servicios);
-          const porNombre = exacto ? null : buscarServicios(texto, servicios);
+          // El nombre se busca en todos (no solo en la categoría abierta).
+          const exacto = servicioExacto(texto, serviciosDelPaso());
+          const porNombre = exacto ? null : buscarServicios(texto, serviciosDelPaso());
           if (exacto) elegidos = [exacto];
           else if (porNombre?.tipo === 'coincidencias' && porNombre.servicios.length === 1) elegidos = porNombre.servicios;
           else if (porNombre?.tipo === 'coincidencias') return responder(mensajeCualServicio(porNombre.servicios), conversation);
@@ -929,10 +942,15 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     }
 
     case 'choosing_extra_service': {
+      const navCat = await navegarCategorias(texto, serviciosExtraCompatibles());
+      if (navCat) return navCat;
       const servicios = serviciosOfrecidos(context);
+      const gruposExtra = gruposDe(serviciosExtraCompatibles());
+      const abiertoExtra = grupoAbierto(gruposExtra);
       const porId = texto.match(/^svc:(.+)$/);
       const idx = parseInt(texto, 10) - 1;
-      const buscado = porId ? porId[1] : servicios[idx]?.id;
+      // Con categorías, el número es la posición dentro de la categoría abierta.
+      const buscado = porId ? porId[1] : gruposExtra ? abiertoExtra?.services[idx]?.id : servicios[idx]?.id;
       const extra = serviciosExtraCompatibles().find((s) => String(s.id) === String(buscado));
       if (!extra) return sinEntenderEnPaso(mensajeServiciosExtra());
 
@@ -1598,6 +1616,58 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     return suyos.length ? suyos : todos;
   }
 
+  // ── Categorías de servicios (solo salón) ──
+
+  // Grupos de una lista de servicios, o null si no corresponde agrupar.
+  function gruposDe(servicios) {
+    if (!categoriesEnabledFor(context.terms?.type)) return null;
+    return groupServicesByCategory(servicios, context.businessSettings?.serviceCategories);
+  }
+  // Categoría abierta en el paso actual (null = se muestran las categorías).
+  function grupoAbierto(grupos) {
+    if (!grupos) return null;
+    return grupos.find((g) => g.id === conversation.serviceCategory) || null;
+  }
+  function mensajeCategorias(grupos, cuerpoPrevio = '') {
+    const { tl } = context.terms;
+    const pregunta = `${cuerpoPrevio}¿Qué ${tl('service')} buscas? Elige una categoría.`;
+    return menuLista({
+      texto: `${pregunta}\n\n${listaNumerada(grupos, (g) => g.name)}`,
+      cuerpo: pregunta,
+      boton: cabe(`Ver ${tl('services')}`, 20, 'Ver opciones'),
+      items: grupos.map((g) => ({
+        id: `cat:${g.id}`,
+        title: g.name,
+        description: `${g.services.length} ${g.services.length === 1 ? tl('service') : tl('services')}`,
+      })),
+      page: paginaActual(),
+    });
+  }
+  // Toque en una categoría, «Ver otras categorías», o el número / nombre de
+  // una categoría escrito. Devuelve null si el texto no es eso.
+  async function navegarCategorias(texto, base) {
+    const grupos = gruposDe(base);
+    if (!grupos) return null;
+    const limpio = String(texto || '').trim();
+    const porId = limpio.match(/^cat:(.+)$/);
+    let destino;
+    if (porId) {
+      destino = porId[1] === 'volver' ? null : porId[1];
+    } else if (/^(ver\s+)?(otras\s+)?categor[ií]as?$/i.test(limpio) || /^volver$/i.test(limpio)) {
+      destino = null;
+    } else {
+      const porNombre = grupos.find((g) => normalizarTexto(g.name) === normalizarTexto(limpio));
+      const porNumero = !grupoAbierto(grupos) && /^\d+$/.test(limpio) ? grupos[Number(limpio) - 1] : null;
+      const elegido = porNombre || porNumero;
+      if (!elegido) return null;
+      destino = elegido.id;
+    }
+    // Una categoría que ya no existe (se borró o quedó vacía): vuelve a la lista.
+    if (destino && !grupos.some((g) => g.id === destino)) destino = null;
+    conversation = await updateConversation(negocioId, phone, { serviceCategory: destino, listPage: 0, listPageFlow: null });
+    return responder(menuDelPaso(), conversation);
+  }
+
   // "¿Se encuentra Martín?": el bot no sabe si está en el local, pero ofrece
   // agendar con él. Con un solo servicio posible, va directo a los horarios.
   async function agendarCon(pro) {
@@ -1741,9 +1811,14 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
   // «Servicios y precios»: lista interactiva de 5 en 5 con precio y duración
   // a la vista. Cada fila lleva el id del servicio y tocarla entra a agendar.
   // «Ver más» lleva la página en su id (no se guarda nada en la conversación).
-  function mensajeServiciosYPrecios(page = 0) {
+  function mensajeServiciosYPrecios(page = 0, categoriaId = null) {
     const { tl, g } = context.terms;
-    const servicios = serviciosOfrecidos(context);
+    const ofrecidos = serviciosOfrecidos(context);
+    // Salón con categorías: primero las categorías; tocar una muestra sus servicios.
+    const grupos = ofrecidos.length ? gruposDe(ofrecidos) : null;
+    const grupo = grupos && categoriaId ? grupos.find((x) => x.id === categoriaId) || null : null;
+    if (grupos && !grupo) return mensajeCategoriasInfo(grupos, ofrecidos);
+    const servicios = grupo ? grupo.services : ofrecidos;
     if (servicios.length === 0) {
       const aviso = `Por ahora no hay ${tl('services')} disponibles para reservar. Toca «Hablar con alguien» y el equipo te ayuda.`;
       return menuBotones({
@@ -1755,15 +1830,19 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
     const { visibles, page: p, paginas, hayMas } = paginaServicios(servicios, page);
     const rows = visibles.map((s) => filaServicio(s, datosDeServicio(s)));
     if (hayMas) {
-      rows.push({ id: `info_mas|${p + 1}`, title: cabe(`Ver más ${tl('services')} →`, 24, 'Ver más →'), description: `Página ${p + 2} de ${paginas}` });
+      const masId = grupo ? `info_cat|${grupo.id}|${p + 1}` : `info_mas|${p + 1}`;
+      rows.push({ id: masId, title: cabe(`Ver más ${tl('services')} →`, 24, 'Ver más →'), description: `Página ${p + 2} de ${paginas}` });
     }
+    if (grupo) rows.push({ id: 'info_servicios', title: 'Ver otras categorías', description: 'Volver a la lista' });
     rows.push({ id: 'info_ubicacion', title: '📍 Ubicación y horarios' });
     rows.push({ id: '2', title: '💬 Hablar con alguien' });
 
     const tocar = `Toca ${g('service', 'el', 'la')} que te interese para agendar${g('service', 'lo', 'la')}.`;
-    const cuerpo = p === 0
-      ? `¡Claro! 😊 Aquí tienes nuestros ${tl('services')} con su precio y duración. ${tocar}${resumenCombos(servicios)}`
-      : `Más ${tl('services')} (página ${p + 1} de ${paginas}). ${tocar}`;
+    const cuerpo = grupo
+      ? (p === 0 ? `${grupo.name}: precio y duración. ${tocar}` : `${grupo.name} (página ${p + 1} de ${paginas}). ${tocar}`)
+      : p === 0
+        ? `¡Claro! 😊 Aquí tienes nuestros ${tl('services')} con su precio y duración. ${tocar}${resumenCombos(servicios)}`
+        : `Más ${tl('services')} (página ${p + 1} de ${paginas}). ${tocar}`;
     // Respaldo corto: si el interactivo falla, nunca se manda la lista completa en texto.
     const respaldo = `No pude mostrar el menú de ${tl('services')} 😕 Escríbeme el nombre ${g('service', 'del', 'de la')} ${tl('service')} que buscas y te paso su precio, o escribe "agendar".`;
     return {
@@ -1774,6 +1853,34 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
         action: {
           button: cabe(`Ver ${tl('services')}`, 20, 'Ver opciones'),
           sections: [{ title: recortar(mayuscula(tl('services')), 24), rows }],
+        },
+      },
+    };
+  }
+
+  // «Servicios y precios» de un salón: lista de categorías (máx. 8 + ubicación y hablar).
+  function mensajeCategoriasInfo(grupos, servicios) {
+    const { tl, g } = context.terms;
+    const capacidad = MAX_FILAS - 2;
+    const visibles = grupos.slice(0, capacidad);
+    const rows = visibles.map((x) => ({
+      id: `info_cat|${x.id}|0`,
+      title: recortar(x.name, 24),
+      description: `${x.services.length} ${x.services.length === 1 ? tl('service') : tl('services')}`,
+    }));
+    rows.push({ id: 'info_ubicacion', title: '📍 Ubicación y horarios' });
+    rows.push({ id: '2', title: '💬 Hablar con alguien' });
+    const faltan = grupos.length > capacidad ? ` Si no ves lo que buscas, escribe el nombre ${g('service', 'del', 'de la')} ${tl('service')}.` : '';
+    const cuerpo = `¡Claro! 😊 Elige una categoría para ver sus ${tl('services')} con precio y duración.${faltan}${resumenCombos(servicios)}`;
+    const respaldo = `No pude mostrar el menú de ${tl('services')} 😕 Escríbeme el nombre ${g('service', 'del', 'de la')} ${tl('service')} que buscas y te paso su precio, o escribe "agendar".`;
+    return {
+      text: respaldo,
+      interactive: {
+        type: 'list',
+        body: { text: recortar(cuerpo, 1024) },
+        action: {
+          button: cabe(`Ver ${tl('services')}`, 20, 'Ver opciones'),
+          sections: [{ title: 'Categorías', rows }],
         },
       },
     };
@@ -2399,13 +2506,19 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
 
   function mensajeServicios(ctx) {
     const { tl } = ctx.terms;
-    const servicios = serviciosDelPaso();
-    if (servicios.length === 0) return `Por ahora no hay ${tl('services')} disponibles para reservar.`;
+    const todos = serviciosDelPaso();
+    if (todos.length === 0) return `Por ahora no hay ${tl('services')} disponibles para reservar.`;
+    // Salón con categorías: primero la categoría, después sus servicios.
+    const grupos = gruposDe(todos);
+    const abierto = grupoAbierto(grupos);
+    if (grupos && !abierto) return mensajeCategorias(grupos);
+    const servicios = abierto ? abierto.services : todos;
     const lista = listaNumerada(servicios, (s) => `${s.name} - ${precioServicio(s, context.profesionales)}${sufijoPromo(context, s, branch)}`);
-    const pregunta = `¿Qué ${tl('service')} deseas?`;
+    const pregunta = abierto ? `${abierto.name}: ¿qué ${tl('service')} deseas?` : `¿Qué ${tl('service')} deseas?`;
     return menuLista({
-      texto: `${pregunta}\n\n${lista}`,
+      texto: `${pregunta}\n\n${lista}${abierto ? '\n\n(Escribe "categorías" para ver las demás)' : ''}`,
       cuerpo: pregunta,
+      ...(abierto ? { fijas: [VOLVER_CATEGORIAS] } : {}),
       boton: cabe(`Ver ${tl('services')}`, 20, 'Ver opciones'),
       items: servicios.map((s) => ({ id: `svc:${s.id}`, title: s.name, description: `${precioServicio(s, context.profesionales)} · ${duracionServicio(s)} min${sufijoPromo(context, s, branch)}`.slice(0, 72) })),
       page: paginaActual(),
@@ -2415,10 +2528,17 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
   function mensajeServiciosExtra() {
     const { tl } = context.terms;
     const todos = serviciosOfrecidos(context);
-    const extras = serviciosExtraCompatibles();
+    const compatibles = serviciosExtraCompatibles();
+    const grupos = gruposDe(compatibles);
+    const abierto = grupoAbierto(grupos);
+    if (grupos && !abierto) return mensajeCategorias(grupos, `Elegiste: ${nombresServicios(conversation)}.\n`);
+    const extras = abierto ? abierto.services : compatibles;
+    // Dentro de una categoría se numera desde 1 (el motor lo lee igual).
+    const numero = (s, i) => (abierto ? i + 1 : todos.indexOf(s) + 1);
     return menuLista({
-      texto: `¿Qué ${tl('service')} agregas?\n\n${extras.map((s) => `${todos.indexOf(s) + 1}. ${s.name} - ${precioServicio(s, context.profesionales)}${sufijoPromo(context, s, branch)}`).join('\n')}`,
-      cuerpo: `Elegiste: ${nombresServicios(conversation)}.\n¿Qué ${tl('service')} agregas?`,
+      texto: `¿Qué ${tl('service')} agregas?\n\n${extras.map((s, i) => `${numero(s, i)}. ${s.name} - ${precioServicio(s, context.profesionales)}${sufijoPromo(context, s, branch)}`).join('\n')}`,
+      cuerpo: `Elegiste: ${nombresServicios(conversation)}.\n${abierto ? `${abierto.name}: ` : ''}¿Qué ${tl('service')} agregas?`,
+      ...(abierto ? { fijas: [VOLVER_CATEGORIAS] } : {}),
       boton: cabe(`Ver ${tl('services')}`, 20, 'Ver opciones'),
       items: extras.map((s) => ({ id: `svc:${s.id}`, title: s.name, description: `${precioServicio(s, context.profesionales)} · ${duracionServicio(s)} min${sufijoPromo(context, s, branch)}`.slice(0, 72) })),
       page: paginaActual(),

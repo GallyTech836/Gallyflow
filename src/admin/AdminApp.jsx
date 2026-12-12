@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Menu, X, LayoutDashboard, Calendar as CalendarIcon, Users, UserCheck, DollarSign, ChartBar as BarChart3, Clock, Plus, Search, CircleCheck as CheckCircle, Circle as XCircle, TrendingUp, TrendingDown, FileSliders as Sliders, Trash2, Pencil as Edit3, Award, ArrowUpRight, MapPin, CalendarCheck, UserPlus, Info, CalendarDays, ChevronLeft, ChevronRight, ChevronDown, Settings, Circle as HelpCircle, CircleAlert as AlertCircle, Check, Building2, Lock, Eye, EyeOff, KeyRound, RefreshCw, Copy, ToggleLeft, ToggleRight, Upload, Package, LogOut, ImagePlus, ClipboardList, Filter, Wallet } from 'lucide-react';
+import { Menu, X, LayoutDashboard, Calendar as CalendarIcon, Users, UserCheck, DollarSign, ChartBar as BarChart3, Clock, Plus, Search, CircleCheck as CheckCircle, Circle as XCircle, TrendingUp, TrendingDown, FileSliders as Sliders, Trash2, Pencil as Edit3, Award, ArrowUpRight, MapPin, CalendarCheck, UserPlus, Info, CalendarDays, ChevronLeft, ChevronRight, ChevronDown, Settings, Circle as HelpCircle, CircleAlert as AlertCircle, Check, Building2, Lock, Eye, EyeOff, KeyRound, RefreshCw, Copy, ToggleLeft, ToggleRight, Upload, Package, LogOut, ImagePlus, ClipboardList, Filter, Wallet, Tag } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer } from 'recharts';
 import { useAuth } from '../auth/useAuth';
 import { useServicios } from '../firebase/useServicios';
@@ -14,6 +14,9 @@ import CommissionDetail from './cash/CommissionDetail';
 import { payCommission } from './cash/cashApi';
 import { useBusinessSettings } from '../shared/businessSettings/useBusinessSettings';
 import ClosedDayBanner from '../shared/businessSettings/ClosedDayBanner';
+import { saveServiceCategories } from '../shared/businessSettings/businessSettingsService';
+import { categoriesEnabledFor, categoryNameOf, normalizeServiceCategories } from '../shared/services/serviceCategoriesModel';
+import ServiceCategoriesModal from './services/ServiceCategoriesModal';
 import { getPendingCandidates, getCitaServiceIds, professionalCanDo } from '../shared/appointments/pendingModel';
 import { processPendingCita, reevaluatePending } from '../shared/appointments/pendingApi';
 import { describeAppointmentChanges } from '../shared/appointments/changeSummary';
@@ -345,6 +348,9 @@ useEffect(() => {
   return () => clearInterval(timer);
 }, [anticiposOn, negocioId]);
 const { businessSettings } = useBusinessSettings(negocioId);
+// Categorías de servicios: solo salón de belleza y con link público (no en modo registros).
+const categoriesOn = categoriesEnabledFor(businessProfile.type) && !registrosMode;
+const serviceCategories = categoriesOn ? normalizeServiceCategories(businessSettings?.serviceCategories) : [];
 const { heroConfig } = useHeroConfig(negocioId);
 
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split('T')[0]);
@@ -448,6 +454,7 @@ const { heroConfig } = useHeroConfig(negocioId);
     price: '', 
     duration: '30', 
     category: 'Tratamiento', 
+    categoryId: '',
     promoPrice: '',
     availableDays: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] 
   });
@@ -2307,6 +2314,7 @@ const { heroConfig } = useHeroConfig(negocioId);
         priceVariable: !!newService.priceVariable,
         featured: !!newService.featured,
         duration: durationMin,
+        ...(categoriesOn ? { categoryId: newService.categoryId || '' } : {}),
         availableDays: newService.availableDays || [],
         image: (newService.image || '').trim(),
         // "¿Qué incluye?": se muestra en el link de reservas y lo usa el asistente.
@@ -2322,6 +2330,7 @@ const { heroConfig } = useHeroConfig(negocioId);
         promoPrice: null,
         duration: durationMin,
         category: 'Tratamiento',
+        categoryId: categoriesOn ? (newService.categoryId || '') : '',
         availableDays: newService.availableDays || [],
         image: (newService.image || '').trim(),
         // "¿Qué incluye?": se muestra en el link de reservas y lo usa el asistente.
@@ -2331,7 +2340,7 @@ const { heroConfig } = useHeroConfig(negocioId);
     }
     setActiveModal(null);
     setEditingServiceId(null);
-    setNewService({ name: '', price: '', duration: '30', category: 'Tratamiento', promoPrice: '', priceVariable: false, featured: false, image: '', description: '', availableDays: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] });
+    setNewService({ name: '', price: '', duration: '30', category: 'Tratamiento', categoryId: '', promoPrice: '', priceVariable: false, featured: false, image: '', description: '', availableDays: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] });
   };
 
   // Interruptor global: mostrar u ocultar las fotos de servicios en el link público.
@@ -2347,7 +2356,7 @@ const { heroConfig } = useHeroConfig(negocioId);
 
   const openNewServiceModal = () => {
     setEditingServiceId(null);
-    setNewService({ name: '', price: '', duration: '30', category: 'Tratamiento', promoPrice: '', priceVariable: false, featured: false, image: '', description: '', availableDays: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] });
+    setNewService({ name: '', price: '', duration: '30', category: 'Tratamiento', categoryId: '', promoPrice: '', priceVariable: false, featured: false, image: '', description: '', availableDays: ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] });
     setActiveModal('add-service');
   };
 
@@ -2358,6 +2367,7 @@ const { heroConfig } = useHeroConfig(negocioId);
       price: String(s.price ?? ''),
       duration: String(s.duration || 30),
       category: s.category || 'Tratamiento',
+      categoryId: s.categoryId || '',
       promoPrice: s.promoPrice || '',
       priceVariable: s.priceVariable === true,
       featured: s.featured === true,
@@ -2376,6 +2386,21 @@ const { heroConfig } = useHeroConfig(negocioId);
     if (!ok) return;
     await eliminarServicio(id);
     triggerToast(`${t('service')} ${g('service', 'eliminado', 'eliminada')}.`);
+  };
+
+  const [showCategoriesModal, setShowCategoriesModal] = useState(false);
+  // Guarda las categorías y deja sin categoría los servicios de las que se borraron.
+  const handleSaveCategories = async (next) => {
+    try {
+      const saved = await saveServiceCategories(negocioId, next);
+      const ids = new Set(saved.map((c) => c.id));
+      const huerfanos = (services || []).filter((s) => s?.categoryId && !ids.has(s.categoryId));
+      await Promise.all(huerfanos.map((s) => editarServicio(s.id, { categoryId: '' })));
+      setShowCategoriesModal(false);
+      triggerToast('Categorías guardadas.');
+    } catch (err) {
+      triggerToast('No se pudieron guardar las categorías: ' + err.message, 'error');
+    }
   };
 
   const handleAvatarFile = async (file) => {
@@ -3874,6 +3899,11 @@ const { heroConfig } = useHeroConfig(negocioId);
                       : <ToggleLeft className="w-7 h-7 text-nexus-text-muted" aria-hidden="true" />}
                   </button>
                   )}
+                  {categoriesOn && (
+                    <Button variant="secondary" icon={Tag} className="w-full sm:w-auto" onClick={() => setShowCategoriesModal(true)}>
+                      Categorías{serviceCategories.length > 0 && <span className="nx-num text-nexus-text-muted">({serviceCategories.length})</span>}
+                    </Button>
+                  )}
                   <Button icon={Plus} className="w-full sm:w-auto" onClick={openNewServiceModal}>
                     Agregar {t('service')}
                   </Button>
@@ -3902,6 +3932,9 @@ const { heroConfig } = useHeroConfig(negocioId);
                         </button>
                         <div className="min-w-0 pt-1 flex-1">
                           <h4 className="font-semibold text-nexus-text text-base leading-snug break-words">{s?.name}</h4>
+                          {categoriesOn && serviceCategories.length > 0 && (
+                            <p className="text-xs text-nexus-text-muted mt-0.5">{categoryNameOf(s, serviceCategories) || 'Sin categoría'}</p>
+                          )}
                           <p className="text-sm text-nexus-text-secondary mt-1">
                             Duración: <span className="nx-num">{s?.duration} min</span>
                           </p>
@@ -5454,6 +5487,15 @@ const { heroConfig } = useHeroConfig(negocioId);
           capabilities={planFeatures}
         />
       )}
+      {showCategoriesModal && (
+        <ServiceCategoriesModal
+          categories={serviceCategories}
+          services={services || []}
+          onClose={() => setShowCategoriesModal(false)}
+          onSave={handleSaveCategories}
+        />
+      )}
+
       {activeModal === 'add-service' && (
         <div className="fixed inset-0 bg-nexus-navy/60 backdrop-blur-sm z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
                     <div role="dialog" aria-modal="true" className="bg-nexus-surface border border-nexus-border rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 sm:p-6 relative shadow-xl max-h-[92dvh] overflow-y-auto">
@@ -5474,6 +5516,28 @@ const { heroConfig } = useHeroConfig(negocioId);
                   className="w-full bg-nexus-background border border-nexus-border rounded-lg text-nexus-text outline-none focus:border-nexus-primary px-3 h-10 text-base sm:text-sm"
                 />
               </div>
+
+              {categoriesOn && (
+                <div>
+                  <label htmlFor="svc-category" className="text-xs text-nexus-text-secondary font-bold block mb-1">Categoría</label>
+                  {serviceCategories.length > 0 ? (
+                    <select
+                      id="svc-category"
+                      value={serviceCategories.some((c) => c.id === newService.categoryId) ? newService.categoryId : ''}
+                      onChange={(e) => setNewService(prev => ({ ...prev, categoryId: e.target.value }))}
+                      className="w-full bg-nexus-background border border-nexus-border rounded-lg text-nexus-text outline-none focus:border-nexus-primary px-3 h-10 text-base sm:text-sm cursor-pointer"
+                    >
+                      <option value="">Sin categoría (va a «Otros»)</option>
+                      {serviceCategories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                    </select>
+                  ) : (
+                    <p className="text-xs text-nexus-text-muted">
+                      Aún no creaste categorías.{' '}
+                      <button type="button" onClick={() => setShowCategoriesModal(true)} className="font-bold text-nexus-primary hover:underline cursor-pointer">Crear categorías</button>
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="svc-description" className="text-xs text-nexus-text-secondary font-bold block mb-1">¿Qué incluye? (opcional)</label>

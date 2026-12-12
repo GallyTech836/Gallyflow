@@ -14,6 +14,8 @@ const DEFAULT_STATE = {
   humanUntil: null,
   listPage: 0,
   listPageFlow: null,
+  // Salón: categoría abierta en la lista de servicios (null = lista de categorías).
+  serviceCategory: null,
   photoPage: 0,
   selectedStaff: null,
   selectedDate: null,
@@ -68,7 +70,9 @@ export async function updateConversation(negocioId, phone, cambios) {
   const ref = conversationsRef(negocioId).doc(phone);
   // Al cambiar de paso (o re-entrar a uno), la lista vuelve a la página 1.
   const reiniciaPagina = 'currentFlow' in cambios && !('listPage' in cambios) ? { listPage: 0, listPageFlow: null } : {};
-  const datos = { ...cambios, ...reiniciaPagina, updatedAt: new Date().toISOString() };
+  // Al cambiar de paso, la lista de servicios vuelve a mostrar las categorías.
+  const reiniciaCategoria = 'currentFlow' in cambios && !('serviceCategory' in cambios) ? { serviceCategory: null } : {};
+  const datos = { ...cambios, ...reiniciaPagina, ...reiniciaCategoria, updatedAt: new Date().toISOString() };
   await ref.set(datos, { merge: true });
   const snap = await ref.get();
   return { id: snap.id, ...snap.data() };

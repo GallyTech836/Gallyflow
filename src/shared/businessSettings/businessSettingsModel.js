@@ -5,6 +5,7 @@
 // exactamente igual que antes de que existiera esta función.
 
 import { normalizeClosedDays } from './closedDaysModel';
+import { normalizeServiceCategories } from '../services/serviceCategoriesModel';
 
 export const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 export const DEFAULT_PAYMENT_METHODS = ['Efectivo', 'Tarjeta', 'Transferencia'];
@@ -15,6 +16,7 @@ export const DEFAULT_BUSINESS_SETTINGS = {
   paymentMethods: [...DEFAULT_PAYMENT_METHODS],
   closedDays: [], // días cerrados / feriados (ver closedDaysModel.js)
   chargeSupplyDeliveries: false, // Inventario: cobrar al profesional los insumos que se le entregan
+  serviceCategories: [], // Salón: categorías de servicios (ver serviceCategoriesModel.js)
 };
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -41,5 +43,6 @@ export function normalizeBusinessSettings(raw) {
   const paymentMethods = rawMethods.length > 0 ? [...new Set(rawMethods)] : [...DEFAULT_PAYMENT_METHODS];
   const closedDays = normalizeClosedDays(raw?.closedDays);
   const chargeSupplyDeliveries = raw?.chargeSupplyDeliveries === true;
-  return { schedule, minAdvanceMinutes, paymentMethods, closedDays, chargeSupplyDeliveries };
+  const serviceCategories = normalizeServiceCategories(raw?.serviceCategories);
+  return { schedule, minAdvanceMinutes, paymentMethods, closedDays, chargeSupplyDeliveries, serviceCategories };
 }

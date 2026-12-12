@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { doc, getDoc, collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
-import { Sparkles, Tag, Clock, User, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, CreditCard, Wallet, Store, Star, Info, CircleCheck as CheckCircle2, CalendarDays, MapPin, Clock3, Phone, X } from 'lucide-react';
+import { Sparkles, Tag, Clock, User, Calendar as CalendarIcon, Check, ChevronLeft, ChevronRight, CreditCard, Wallet, Store, Star, Info, CircleCheck as CheckCircle2, CalendarDays, MapPin, Clock3, Phone, X, ChevronDown } from 'lucide-react';
 import { useHeroConfig } from '../shared/heroConfig/useHeroConfig';
 import HeroDisplay from '../shared/heroConfig/HeroDisplay';
 import { DEFAULT_HERO_CONFIG } from '../shared/heroConfig/heroConfigModel';
@@ -35,6 +35,7 @@ import { rememberLastBooking } from '../shared/booking/publicRoutes';
 import { useBookingForm } from '../shared/bookingForms/useBookingForm';
 import { formatIntakeValue } from '../shared/bookingForms/bookingFormModel';
 import BookingFormStep from './BookingFormStep';
+import { categoriesEnabledFor, groupServicesByCategory } from '../shared/services/serviceCategoriesModel';
 import { useToasts, Skeleton } from '../shared/ui';
 
 // Paso del formulario del tipo de negocio (peluquería canina: datos de la
@@ -194,6 +195,7 @@ export default function App({ negocioSlug, proId } = {}) {
           image: typeof data.image === 'string' ? data.image : '',
           availableDays: data.availableDays || [],
           featured: data.featured === true,
+          categoryId: typeof data.categoryId === 'string' ? data.categoryId : '',
           createdAt: data.createdAt || 0,
           order: Number.isFinite(data.order) ? data.order : undefined
         };
@@ -864,6 +866,7 @@ export default function App({ negocioSlug, proId } = {}) {
         promotions={shownPromotions}
         selectMany={selectServices}
         showImages={(heroConfig || DEFAULT_HERO_CONFIG).showServiceImages !== false}
+        categories={categoriesEnabledFor(businessProfile.type) ? businessSettings?.serviceCategories : null}
       />;
  case FORM_STEP: return <BookingFormStep
         form={bookingForm}
@@ -1229,7 +1232,7 @@ const ServiceDetailSheet = ({ service, showImage, isSelected, priceNode, onToggl
   );
 };
 
-const ServicesStep = ({ services, selected, toggle, onNext, total, totalMax, hasVariable = false, professional = null, professionals = [], showImages = true, promotions = [], selectMany = null }) => {
+const ServicesStep = ({ services, selected, toggle, onNext, total, totalMax, hasVariable = false, professional = null, professionals = [], showImages = true, promotions = [], selectMany = null, categories = null }) => {
   const terms = useBusinessTerms();
   const today = todayLaPaz();
   const combos = combosAvailable(services, promotions);
@@ -1260,53 +1263,20 @@ const ServicesStep = ({ services, selected, toggle, onNext, total, totalMax, has
   const tabChip = (on) => `h-9 whitespace-nowrap rounded-full border px-3.5 text-sm font-medium transition-colors cursor-pointer ${on
     ? 'border-nexus-primary bg-nexus-primary text-white shadow-sm'
     : 'border-nexus-border bg-nexus-surface text-nexus-text-secondary hover:text-nexus-text'}`;
-  return (
-  <div className="flex-1 flex flex-col justify-between animate-fade-in py-2">
-    <div>
-      <p className="text-xs text-nexus-text-secondary mb-5">Puedes elegir {terms.g('service', 'varios', 'varias')}.</p>
-
-      {combos.length > 0 && selectMany && (
-        <div role="tablist" aria-label="Ver" className="mb-4 flex items-center gap-2">
-          <button type="button" role="tab" aria-selected={tab === 'servicios'} onClick={() => setTab('servicios')} className={tabChip(tab === 'servicios')}>
-            {terms.t('services')}
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'combos'} onClick={() => setTab('combos')} className={tabChip(tab === 'combos')}>
-            Combos
-          </button>
-        </div>
-      )}
-
-      {/* Combos: un toque marca todos sus servicios. El precio final se ve al elegir la fecha. */}
-      {showCombos && (
-        <div className="space-y-2">
-          {combos.map((c) => {
-            const items = c.serviceIds.map((id) => byId.get(String(id))).filter(Boolean);
-            const normal = items.reduce((sum, s) => sum + Number(s.price || 0), 0);
-            const on = items.every((it) => selected.some((x) => x.id === it.id));
-            const when = whenText(c, today);
-            return (
-              <button key={c.id} type="button" onClick={() => selectMany(items)} aria-pressed={on}
-                className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${on ? 'border-nexus-primary bg-nexus-primary-soft' : 'border-nexus-border bg-nexus-surface hover:bg-nexus-surface-hover'}`}>
-                <span className="min-w-0">
-                  <span className="flex items-center gap-2">
-                    <span className="rounded-md bg-nexus-primary px-1.5 py-0.5 text-[11px] font-bold text-white">Combo</span>
-                    <span className="truncate text-[15px] font-semibold text-nexus-text">{c.name}</span>
-                  </span>
-                  <span className="mt-0.5 block text-xs text-nexus-text-secondary">{items.map((it) => it.name).join(' + ')}{when ? ` · ${when}` : ''}</span>
-                </span>
-                <span className="shrink-0 text-right nx-num">
-                  {normal > c.comboPrice && <span className="block text-xs text-nexus-text-muted line-through">Bs {normal}</span>}
-                  <span className="block text-sm font-bold text-nexus-text">Bs {c.comboPrice}</span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      
-      {!showCombos && (
-      <ul className="divide-y divide-nexus-border border-y border-nexus-border">
-        {services.map((s) => {
+  // Salón: servicios agrupados por categoría y desplegables (null = lista normal).
+  const groups = useMemo(() => groupServicesByCategory(services, categories), [services, categories]);
+  // Al volver a este paso, quedan abiertas las categorías donde ya hay algo elegido.
+  const [openGroups, setOpenGroups] = useState(() => new Set(
+    (groupServicesByCategory(services, categories) || [])
+      .filter((g) => g.services.some((x) => selected.some((y) => y.id === x.id)))
+      .map((g) => g.id),
+  ));
+  const toggleGroup = (id) => setOpenGroups((prev) => {
+    const next = new Set(prev);
+    if (next.has(id)) next.delete(id); else next.add(id);
+    return next;
+  });
+  const renderRow = (s) => {
           const isSelected = !!selected.find(serv => serv.id === s.id);
           const enPromo = promoOf(s);
           const badge = !s.priceVariable ? todayDiscountBadgeFor(s.id, promotions, today) : null;
@@ -1367,7 +1337,84 @@ const ServicesStep = ({ services, selected, toggle, onNext, total, totalMax, has
               </button>
             </li>
           );
-        })}
+  };
+  return (
+  <div className="flex-1 flex flex-col justify-between animate-fade-in py-2">
+    <div>
+      <p className="text-xs text-nexus-text-secondary mb-5">Puedes elegir {terms.g('service', 'varios', 'varias')}.</p>
+
+      {combos.length > 0 && selectMany && (
+        <div role="tablist" aria-label="Ver" className="mb-4 flex items-center gap-2">
+          <button type="button" role="tab" aria-selected={tab === 'servicios'} onClick={() => setTab('servicios')} className={tabChip(tab === 'servicios')}>
+            {terms.t('services')}
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'combos'} onClick={() => setTab('combos')} className={tabChip(tab === 'combos')}>
+            Combos
+          </button>
+        </div>
+      )}
+
+      {/* Combos: un toque marca todos sus servicios. El precio final se ve al elegir la fecha. */}
+      {showCombos && (
+        <div className="space-y-2">
+          {combos.map((c) => {
+            const items = c.serviceIds.map((id) => byId.get(String(id))).filter(Boolean);
+            const normal = items.reduce((sum, s) => sum + Number(s.price || 0), 0);
+            const on = items.every((it) => selected.some((x) => x.id === it.id));
+            const when = whenText(c, today);
+            return (
+              <button key={c.id} type="button" onClick={() => selectMany(items)} aria-pressed={on}
+                className={`w-full flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-left transition-colors cursor-pointer ${on ? 'border-nexus-primary bg-nexus-primary-soft' : 'border-nexus-border bg-nexus-surface hover:bg-nexus-surface-hover'}`}>
+                <span className="min-w-0">
+                  <span className="flex items-center gap-2">
+                    <span className="rounded-md bg-nexus-primary px-1.5 py-0.5 text-[11px] font-bold text-white">Combo</span>
+                    <span className="truncate text-[15px] font-semibold text-nexus-text">{c.name}</span>
+                  </span>
+                  <span className="mt-0.5 block text-xs text-nexus-text-secondary">{items.map((it) => it.name).join(' + ')}{when ? ` · ${when}` : ''}</span>
+                </span>
+                <span className="shrink-0 text-right nx-num">
+                  {normal > c.comboPrice && <span className="block text-xs text-nexus-text-muted line-through">Bs {normal}</span>}
+                  <span className="block text-sm font-bold text-nexus-text">Bs {c.comboPrice}</span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      
+      {!showCombos && groups && (
+        <div className="space-y-2.5">
+          {groups.map((g) => {
+            const open = openGroups.has(g.id);
+            const nSel = g.services.filter((x) => selected.some((y) => y.id === x.id)).length;
+            return (
+              <section key={g.id} className="rounded-xl border border-nexus-border bg-nexus-surface overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => toggleGroup(g.id)}
+                  aria-expanded={open}
+                  className="w-full flex items-center gap-3 px-4 py-3.5 text-left cursor-pointer hover:bg-nexus-surface-hover/60"
+                >
+                  <span className="flex-1 min-w-0 text-[15px] font-semibold text-nexus-text break-words">{g.name}</span>
+                  <span className={`shrink-0 text-xs nx-num ${nSel ? 'font-semibold text-nexus-primary' : 'text-nexus-text-muted'}`}>
+                    {nSel ? `${nSel} ${terms.g('service', nSel === 1 ? 'elegido' : 'elegidos', nSel === 1 ? 'elegida' : 'elegidas')}` : g.services.length}
+                  </span>
+                  <ChevronDown size={18} aria-hidden="true" className={`shrink-0 text-nexus-text-muted transition-transform ${open ? 'rotate-180' : ''}`} />
+                </button>
+                {open && (
+                  <ul className="divide-y divide-nexus-border border-t border-nexus-border px-4">
+                    {g.services.map(renderRow)}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
+        </div>
+      )}
+
+      {!showCombos && !groups && (
+      <ul className="divide-y divide-nexus-border border-y border-nexus-border">
+        {services.map(renderRow)}
       </ul>
       )}
 

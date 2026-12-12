@@ -6,6 +6,7 @@ import { buildWhatsAppUrl } from '../shared/location/whatsappLink';
 import { WhatsAppIcon } from '../shared/location/WhatsAppButton';
 import { formatServicePriceFor } from '../shared/servicePricing/servicePricing';
 import { useBusinessTerms } from '../shared/businessProfiles/useBusinessProfile';
+import { categoriesEnabledFor, groupServicesByCategory } from '../shared/services/serviceCategoriesModel';
 import { discountBadgeFor, whenText } from '../shared/promotions/promotionModel';
 import { cloudinaryThumb } from '../shared/cloudinary/uploadImage';
 import {
@@ -45,6 +46,11 @@ export default function BusinessInfoPage({
 
   const pros = useMemo(() => visibleProfessionals(professionals, { personalPro }), [professionals, personalPro]);
   const serviceList = useMemo(() => visibleServices(services, pros), [services, pros]);
+  // Salón: servicios bajo el nombre de su categoría (null = una sola lista).
+  const serviceGroups = useMemo(
+    () => (categoriesEnabledFor(terms.type) ? groupServicesByCategory(serviceList, businessSettings?.serviceCategories) : null),
+    [terms.type, serviceList, businessSettings],
+  );
   const branchList = useMemo(() => visibleBranches(branches, { personalPro }), [branches, personalPro]);
   const allBranches = useMemo(() => visibleBranches(branches), [branches]);
   const generalHours = useMemo(() => scheduleRows(businessSettings?.schedule), [businessSettings]);
@@ -64,62 +70,7 @@ export default function BusinessInfoPage({
   const pricesVary = !personalPro && pros.length > 1
     && serviceList.some((s) => /–/.test(formatServicePriceFor(s, { professionals: pros })));
   const ctaLabel = `Reservar ${terms.g('appointment', 'un', 'una')} ${terms.tl('appointment')}`;
-
-  return (
-    // Borde #E2E8F0 de la guía visual, solo en esta página.
-    <div className="flex-1 flex flex-col animate-fade-in" style={{ '--nx-border': '#E2E8F0' }}>
-      {/* Barra superior: volver + título (ocupa todo el ancho) */}
-      <div className="-mx-5 sm:-mx-6 -mt-5 sm:-mt-6 h-14 px-3 sm:px-4 flex items-center gap-2 bg-nexus-surface border-b border-nexus-border">
-        <button
-          type="button"
-          onClick={onBack}
-          aria-label="Volver al inicio"
-          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-nexus-text hover:bg-nexus-surface-hover transition-colors cursor-pointer"
-        >
-          <ArrowLeft size={20} />
-        </button>
-        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-nexus-text">Información del negocio</span>
-      </div>
-
-      {/* A. Información general: portada a todo el ancho + logo y nombre */}
-      <header>
-        {cover && (
-          <div className="-mx-5 sm:-mx-6 aspect-[2/1] bg-nexus-surface-hover overflow-hidden">
-            <img src={cloudinaryThumb(cover, 1000)} alt="" className="w-full h-full object-cover" />
-          </div>
-        )}
-        <div className={`flex items-start gap-4 ${cover ? '' : 'mt-6'}`}>
-          <div className={`shrink-0 rounded-full bg-nexus-surface ring-4 ring-nexus-background ${cover ? '-mt-10' : ''}`}>
-            {logo ? (
-              <img src={cloudinaryThumb(logo, 240)} alt={name} className="w-20 h-20 rounded-full object-cover" />
-            ) : (
-              <Avatar name={name} className="w-20 h-20 rounded-full" textClassName="text-xl" />
-            )}
-          </div>
-          <div className="min-w-0 flex-1 pt-2.5">
-            <h1 className="text-xl font-bold text-nexus-text leading-tight break-words">{name}</h1>
-            {(hasRating || highlight) && (
-              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-nexus-text-secondary">
-                {hasRating && (
-                  <span className="inline-flex items-center gap-1 font-semibold text-nexus-text nx-num">
-                    <Star size={14} className="text-amber-400 fill-amber-400" aria-hidden="true" />
-                    {rating.toFixed(1)}
-                  </span>
-                )}
-                {hasRating && highlight && <span aria-hidden="true" className="text-nexus-text-muted">·</span>}
-                {highlight && <span className="min-w-0 break-words">{highlight}</span>}
-              </p>
-            )}
-            {description && <p className="mt-2 text-sm text-nexus-text-secondary leading-relaxed">{description}</p>}
-          </div>
-        </div>
-      </header>
-
-      {/* B. Servicios, precios y duración */}
-      {serviceList.length > 0 && (
-        <Section title={`${terms.t('services')} y precios`}>
-          <ul className="divide-y divide-nexus-border">
-            {serviceList.map((s) => {
+  const renderService = (s) => {
               const badge = !s.priceVariable ? discountBadgeFor(s.id, promotions) : null;
               const badgeWhen = badge ? whenText(badge.promo) : '';
               const content = (
@@ -184,8 +135,73 @@ export default function BusinessInfoPage({
                   )}
                 </li>
               );
-            })}
-          </ul>
+  };
+
+  return (
+    // Borde #E2E8F0 de la guía visual, solo en esta página.
+    <div className="flex-1 flex flex-col animate-fade-in" style={{ '--nx-border': '#E2E8F0' }}>
+      {/* Barra superior: volver + título (ocupa todo el ancho) */}
+      <div className="-mx-5 sm:-mx-6 -mt-5 sm:-mt-6 h-14 px-3 sm:px-4 flex items-center gap-2 bg-nexus-surface border-b border-nexus-border">
+        <button
+          type="button"
+          onClick={onBack}
+          aria-label="Volver al inicio"
+          className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-lg text-nexus-text hover:bg-nexus-surface-hover transition-colors cursor-pointer"
+        >
+          <ArrowLeft size={20} />
+        </button>
+        <span className="min-w-0 flex-1 truncate text-[15px] font-semibold text-nexus-text">Información del negocio</span>
+      </div>
+
+      {/* A. Información general: portada a todo el ancho + logo y nombre */}
+      <header>
+        {cover && (
+          <div className="-mx-5 sm:-mx-6 aspect-[2/1] bg-nexus-surface-hover overflow-hidden">
+            <img src={cloudinaryThumb(cover, 1000)} alt="" className="w-full h-full object-cover" />
+          </div>
+        )}
+        <div className={`flex items-start gap-4 ${cover ? '' : 'mt-6'}`}>
+          <div className={`shrink-0 rounded-full bg-nexus-surface ring-4 ring-nexus-background ${cover ? '-mt-10' : ''}`}>
+            {logo ? (
+              <img src={cloudinaryThumb(logo, 240)} alt={name} className="w-20 h-20 rounded-full object-cover" />
+            ) : (
+              <Avatar name={name} className="w-20 h-20 rounded-full" textClassName="text-xl" />
+            )}
+          </div>
+          <div className="min-w-0 flex-1 pt-2.5">
+            <h1 className="text-xl font-bold text-nexus-text leading-tight break-words">{name}</h1>
+            {(hasRating || highlight) && (
+              <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-nexus-text-secondary">
+                {hasRating && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-nexus-text nx-num">
+                    <Star size={14} className="text-amber-400 fill-amber-400" aria-hidden="true" />
+                    {rating.toFixed(1)}
+                  </span>
+                )}
+                {hasRating && highlight && <span aria-hidden="true" className="text-nexus-text-muted">·</span>}
+                {highlight && <span className="min-w-0 break-words">{highlight}</span>}
+              </p>
+            )}
+            {description && <p className="mt-2 text-sm text-nexus-text-secondary leading-relaxed">{description}</p>}
+          </div>
+        </div>
+      </header>
+
+      {/* B. Servicios, precios y duración */}
+      {serviceList.length > 0 && (
+        <Section title={`${terms.t('services')} y precios`}>
+          {serviceGroups ? (
+            <div className="space-y-5">
+              {serviceGroups.map((g) => (
+                <div key={g.id}>
+                  <h3 className="text-xs font-bold uppercase tracking-wide text-nexus-text-muted">{g.name}</h3>
+                  <ul className="divide-y divide-nexus-border">{g.services.map(renderService)}</ul>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <ul className="divide-y divide-nexus-border">{serviceList.map(renderService)}</ul>
+          )}
           {pricesVary && (
             <p className="mt-2 text-xs text-nexus-text-muted">
               El precio puede variar según {terms.g('professional', 'el', 'la')} {terms.tl('professional')} que elijas.
