@@ -77,6 +77,19 @@ import RegistrarServicioBar from '../shared/registros/RegistrarServicioBar';
 import { isRegistro } from '../shared/registros/registroModel';
 import DurationField from '../shared/ui/DurationField';
 import { isValidDuration, DURATION_MIN, DURATION_MAX } from '../shared/services/serviceDuration';
+import AttendedDetail from './AttendedDetail';
+
+// ID del cliente nuevo: su teléfono (solo dígitos) o, si no tiene, uno único
+// por nombre + hora, igual que BarberApp. Antes se usaba siempre 'sin-telefono'
+// y todos los clientes sin número quedaban en la misma ficha.
+function clientIdFor(phone, name) {
+  const digits = String(phone || '').replace(/[^0-9]/g, '');
+  if (digits) return digits;
+  const slug = String(name || '').trim().toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+  return `${slug || 'cliente'}-${Date.now()}`;
+}
 
 const GEOLOCATIONS_DB = [
   { name: "Equipetrol, Santa Cruz de la Sierra", address: "Av. San Martín, Calle 5 Oeste, Santa Cruz de la Sierra, Bolivia", lat: -17.7732, lng: -63.1821 },
@@ -1586,6 +1599,7 @@ const { heroConfig } = useHeroConfig(negocioId);
   };
 
   const [commissionDetailBarberId, setCommissionDetailBarberId] = useState(null);
+  const [showAttendedDetail, setShowAttendedDetail] = useState(false);
 
   const attendanceSummaryList = useMemo(() => {
     if (!Array.isArray(branchBarbers)) return [];
@@ -1741,7 +1755,7 @@ const { heroConfig } = useHeroConfig(negocioId);
     }
     if (!(await confirmOutsideHours({ date: newReservation.date, time: newReservation.time, duration, professionalId: targetProfessionalId }))) return;
 
-    const phoneId = (newReservation.phone || 'sin-telefono').replace(/[^0-9]/g, '') || 'sin-telefono';
+    const phoneId = clientIdFor(newReservation.phone, newReservation.clientName);
     let clientObj = (await ensureClients()).find(c => (c.name || '').toLowerCase() === newReservation.clientName.toLowerCase());
     if (!clientObj) {
       clientObj = {
@@ -1846,7 +1860,7 @@ const { heroConfig } = useHeroConfig(negocioId);
     // Cliente: si se eligió de la lista (draft.clientId) se usa ESE cliente; antes
     // se buscaba de nuevo por nombre y, con dos clientes del mismo nombre, la cita
     // podía quedar en la ficha del otro. Sin clientId, se busca por nombre o se crea.
-    const phoneId = (draft.phone || 'sin-telefono').replace(/[^0-9]/g, '') || 'sin-telefono';
+    const phoneId = clientIdFor(draft.phone, draft.clientName);
     const clientList = await ensureClients();
     const byId = draft.clientId ? clientList.find(c => c.id === draft.clientId) : null;
     const byName = byId ? null : clientList.find(c => (c.name || '').toLowerCase() === (draft.clientName || '').trim().toLowerCase());
@@ -3321,10 +3335,33 @@ const { heroConfig } = useHeroConfig(negocioId);
                 )}
                 {!registrosMode && (
                 <div className={`${finanzasOn ? 'col-span-2 lg:col-span-1 ' : ''}bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0`}>
-                  <p className="text-xs font-medium text-nexus-text-secondary">{t('clients')} {g('client', 'atendidos', 'atendidas')}</p>
-                  <p className="text-xl sm:text-2xl font-bold text-nexus-primary nx-num mt-1">{rangeMetrics?.clientsServed}</p>
-                  <p className="text-xs text-nexus-text-muted mt-1">En el periodo</p>
+                  <p className="text-xs font-medium text-nexus-text-secondary">{t('appointments')} {g('appointment', 'atendidos', 'atendidas')}</p>
+                  <p className="text-xl sm:text-2xl font-bold text-nexus-primary nx-num mt-1">{rangeMetrics?.servicesCount}</p>
+                  <p className="text-xs text-nexus-text-muted mt-1 nx-num">de {(rangeReservations || []).length} {g('appointment', 'agendados', 'agendadas')}</p>
+                  <button
+                    type="button"
+                    onClick={() => setShowAttendedDetail(true)}
+                    className="mt-1 inline-flex items-center gap-0.5 text-xs font-semibold text-nexus-primary hover:underline"
+                  >
+                    Ver detalle <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
                 </div>
+                )}
+                {showAttendedDetail && !registrosMode && (
+                  <Modal
+                    open
+                    onClose={() => setShowAttendedDetail(false)}
+                    title={`${t('appointments')} ${g('appointment', 'atendidos', 'atendidas')}`}
+                    description={`${rangeMetrics?.servicesCount ?? 0} de ${(rangeReservations || []).length} ${g('appointment', 'agendados', 'agendadas')} en el periodo`}
+                    size="md"
+                  >
+                    <AttendedDetail
+                      reservations={rangeReservations || []}
+                      professionals={branchBarbers || []}
+                      terms={{ t, tl, g }}
+                      onOpen={(cita) => { setShowAttendedDetail(false); handleOpenEditReservation(cita); }}
+                    />
+                  </Modal>
                 )}
                 {!finanzasOn && (
                 <div className="bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0">
