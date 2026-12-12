@@ -3294,7 +3294,7 @@ const { heroConfig } = useHeroConfig(negocioId);
           {activeTab === 'dashboard' && (
             <div className="space-y-4 sm:space-y-5">
               {/* Indicadores del periodo (Fase 4: textos de 12px o más, números alineados). */}
-              <div className={`grid grid-cols-2 ${finanzasOn ? (registrosMode ? '' : 'lg:grid-cols-3') : (registrosMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4')} gap-3 sm:gap-4`}>
+              <div className={`grid grid-cols-2 ${registrosMode ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-3 sm:gap-4`}>
                 <div className="bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0">
                   <p className="text-xs font-medium text-nexus-text-secondary">Ventas del periodo</p>
                   <p className="text-xl sm:text-2xl font-bold text-nexus-text nx-num mt-1 truncate">{formatBs(rangeMetrics?.totalRevenue)}</p>
@@ -3334,7 +3334,7 @@ const { heroConfig } = useHeroConfig(negocioId);
                 </div>
                 )}
                 {!registrosMode && (
-                <div className={`${finanzasOn ? 'col-span-2 lg:col-span-1 ' : ''}bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0`}>
+                <div className="bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0">
                   <p className="text-xs font-medium text-nexus-text-secondary">{t('appointments')} {g('appointment', 'atendidos', 'atendidas')}</p>
                   <p className="text-xl sm:text-2xl font-bold text-nexus-primary nx-num mt-1">{rangeMetrics?.servicesCount}</p>
                   <p className="text-xs text-nexus-text-muted mt-1 nx-num">de {(rangeReservations || []).length} {g('appointment', 'agendados', 'agendadas')}</p>
@@ -3363,13 +3363,11 @@ const { heroConfig } = useHeroConfig(negocioId);
                     />
                   </Modal>
                 )}
-                {!finanzasOn && (
                 <div className="bg-nexus-surface border border-nexus-border rounded-xl p-3.5 sm:p-4 shadow-sm min-w-0">
                   <p className="text-xs font-medium text-nexus-text-secondary">Comisión estimada</p>
                   <p className="text-xl sm:text-2xl font-bold text-nexus-text nx-num mt-1 truncate">{formatBs(rangeMetrics?.pendingCommissions)}</p>
                   <p className="text-xs text-nexus-text-muted mt-1">A liquidar en el periodo</p>
                 </div>
-                )}
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4">
