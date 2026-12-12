@@ -67,16 +67,33 @@ export function useUnseenAppointments({ negocioId, userKey, enabled = true, isCo
   const cutoff = useMemo(() => (marks ? queryCutoff(marks) : null), [key, !!marks]); // eslint-disable-line react-hooks/exhaustive-deps
   const filtrosKey = Array.isArray(ownFilters) && ownFilters.length ? JSON.stringify(ownFilters) : '';
   const [sinIndice, setSinIndice] = useState(false);
+  const [sinIndiceFecha, setSinIndiceFecha] = useState(false);
+  // Hoy (fijo mientras la app está abierta; pasada la medianoche solo trae un día de más).
+  const desdeHoy = useMemo(() => localDateStr(), [cutoff]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!active || !cutoff) { setCitas([]); return undefined; }
     const citasCol = collection(db, 'negocios', negocioId, 'citas');
 
     if (!filtrosKey || sinIndice) {
-      const q = query(citasCol, where('createdAt', '>=', cutoff));
+      // Solo cuentan citas de hoy en adelante (computeUnseen descarta las
+      // pasadas), así que tampoco se piden: creadas en la ventana Y con fecha
+      // >= hoy. Necesita el índice (createdAt + date). Si falta, se usa la
+      // consulta anterior (solo createdAt): el aviso es el mismo, solo lee más.
+      const conFecha = !sinIndiceFecha;
+      const q = conFecha
+        ? query(citasCol, where('createdAt', '>=', cutoff), where('date', '>=', desdeHoy))
+        : query(citasCol, where('createdAt', '>=', cutoff));
       const unsub = onSnapshot(
         q,
         (snap) => setCitas(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
-        (err) => console.warn('[unseen] no se pudieron leer las citas nuevas:', err.message),
+        (err) => {
+          if (conFecha) {
+            console.warn('[unseen] falta índice (createdAt + date), se usa la consulta anterior:', err.message);
+            setSinIndiceFecha(true);
+            return;
+          }
+          console.warn('[unseen] no se pudieron leer las citas nuevas:', err.message);
+        },
       );
       return () => unsub();
     }
@@ -100,7 +117,7 @@ export function useUnseenAppointments({ negocioId, userKey, enabled = true, isCo
       },
     ));
     return () => { cancelado = true; unsubs.forEach((u) => u()); };
-  }, [active, negocioId, cutoff, filtrosKey, sinIndice]);
+  }, [active, negocioId, cutoff, filtrosKey, sinIndice, sinIndiceFecha, desdeHoy]);
 
   const unseen = useMemo(() => {
     if (!active || !marks) return EMPTY;
