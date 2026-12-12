@@ -175,6 +175,11 @@ export default function CommissionDetail({ barber, startDate, endDate, branchId,
                 <p className="text-sm font-semibold text-nexus-text truncate">{item.serviceName}</p>
                 {item.kind === 'producto' && <p className="text-xs text-nexus-text-muted">Venta de productos</p>}
                 <p className="text-xs text-nexus-text-secondary nx-num">{item.date}</p>
+                {item.kind !== 'producto' && item.isConfigured === false && (
+                  <p className="text-xs font-medium text-nexus-warning-text">
+                    Sin comisión configurada{item.issueLabel ? `: ${item.issueLabel.toLowerCase()}` : ''}. Revísalo en Equipo.
+                  </p>
+                )}
               </div>
               <div className="text-right shrink-0">
                 <p className="text-sm nx-num font-bold text-nexus-primary">{bs(item.amount)}</p>

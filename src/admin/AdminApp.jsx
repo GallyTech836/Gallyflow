@@ -1524,6 +1524,7 @@ const { heroConfig } = useHeroConfig(negocioId);
           date: res?.date,
           amount: result.totalAmount,
           isConfigured: result.allConfigured,
+          issueLabel: (result.breakdown || []).find(b => !b?.isConfigured)?.issueLabel || null,
           paid: !!res?.commissionPaid,
         };
       });
