@@ -16,6 +16,9 @@
 import { isValidBusinessType } from '../businessProfiles/businessProfileModel.js';
 import { normalizeCustomPrice } from '../pricing/professionalPricing.js';
 import { DEFAULT_HERO_CONFIG } from '../negocios/createNegocio.js';
+import {
+  categoriesEnabledFor, MAX_CATEGORIES, MAX_CATEGORY_NAME, OTHER_CATEGORY_NAME, newCategoryId,
+} from '../assistantEngine/serviceCategories.js';
 
 export const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
 // Duraciones sugeridas (opciones rápidas del formulario). Se acepta cualquier
@@ -58,6 +61,27 @@ const digits = (v) => String(v || '').replace(/\D/g, '');
 const toMin = (t) => { const [h, m] = t.split(':').map(Number); return h * 60 + m; };
 const imagen = (v) => { const u = texto(v, 1000); return CLOUDINARY_RE.test(u) ? u : ''; };
 const tempId = (v) => texto(String(v ?? ''), 40);
+// Nombre de categoría como lo limpia serviceCategoriesModel. «Otros» = sin categoría.
+const categoria = (v) => {
+  const c = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, MAX_CATEGORY_NAME) : '';
+  return c.toLowerCase() === OTHER_CATEGORY_NAME.toLowerCase() ? '' : c;
+};
+
+/**
+ * Categorías de servicios de la solicitud (solo salón), en el orden en que
+ * aparecen por primera vez. Sin repetidos por nombre (sin distinguir mayúsculas).
+ */
+export function categoriasDeServicios(servicios) {
+  const out = [];
+  const seen = new Set();
+  for (const s of servicios || []) {
+    const c = s?.categoria || '';
+    if (!c || seen.has(c.toLowerCase())) continue;
+    seen.add(c.toLowerCase());
+    out.push(c);
+  }
+  return out;
+}
 
 /**
  * Valida y limpia lo que manda el formulario. Nunca confía en el cliente:
@@ -139,8 +163,19 @@ export function sanitizeRegistro(raw) {
       priceVariable: s.priceVariable === true, featured: s.featured === true,
       duration: duracionValida(duration) ? duration : NaN,
       availableDays: DAY_NAMES.filter((d) => days.includes(d)),
+      // Solo los salones usan categorías; en otros tipos se descarta.
+      categoria: categoriesEnabledFor(negocio.businessType) ? categoria(s.categoria) : '',
     };
   });
+  // Mismo nombre con distinta mayúscula → una sola categoría (la primera escritura manda).
+  const canon = new Map();
+  servicios.forEach((s) => {
+    if (!s.categoria) return;
+    const k = s.categoria.toLowerCase();
+    if (!canon.has(k)) canon.set(k, s.categoria);
+    s.categoria = canon.get(k);
+  });
+  if (canon.size > MAX_CATEGORIES) errors.push(`Máximo ${MAX_CATEGORIES} categorías de servicios.`);
   if (!servicios.length) errors.push('Agrega al menos un servicio.');
   servicios.forEach((s, i) => {
     const label = s.name || `Servicio ${i + 1}`;
@@ -206,10 +241,26 @@ export function buildHeroConfig(data) {
   };
 }
 
+/**
+ * Categorías como las guarda el modal de categorías del Admin:
+ * [{ id, name }] en el orden de la solicitud. Vacío si no hay.
+ */
+export function buildServiceCategories(data, rnd = Math.random) {
+  const used = new Set();
+  return categoriasDeServicios(data.servicios).map((name) => {
+    let id = newCategoryId(name, rnd);
+    while (used.has(id)) id = newCategoryId(name, rnd);
+    used.add(id);
+    return { id, name };
+  });
+}
+
 /** businessSettings igual que lo guarda Configuración → Negocio (normalizeBusinessSettings). */
-export function buildBusinessSettings(data) {
+export function buildBusinessSettings(data, serviceCategories = []) {
   const b = data.businessSettings;
-  return { schedule: b.schedule.map((d) => ({ ...d })), minAdvanceMinutes: b.minAdvanceMinutes, paymentMethods: [...b.paymentMethods], closedDays: [] };
+  const out = { schedule: b.schedule.map((d) => ({ ...d })), minAdvanceMinutes: b.minAdvanceMinutes, paymentMethods: [...b.paymentMethods], closedDays: [] };
+  if (serviceCategories.length) out.serviceCategories = serviceCategories.map((c) => ({ ...c }));
+  return out;
 }
 
 /** Igual que POST /api/negocio/sucursales. */
@@ -221,11 +272,14 @@ export function buildSucursalDoc(s, nowIso) {
 }
 
 /** Igual que agregarServicio (src/firebase/useServicios.js) con los datos del modal de AdminApp. */
-export function buildServicioDoc(s, createdAt) {
-  return {
+export function buildServicioDoc(s, createdAt, serviceCategories = []) {
+  const doc = {
     name: s.name, price: s.price, priceVariable: s.priceVariable, featured: s.featured, promoPrice: null,
     duration: s.duration, category: 'Tratamiento', availableDays: [...s.availableDays], image: s.image, createdAt,
   };
+  const cat = s.categoria ? serviceCategories.find((c) => c.name.toLowerCase() === s.categoria.toLowerCase()) : null;
+  if (cat) doc.categoryId = cat.id;
+  return doc;
 }
 
 /**

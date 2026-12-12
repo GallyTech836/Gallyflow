@@ -80,7 +80,8 @@ const DATA_SCHEMA = {
         properties: {
           tempId: { type: 'string' }, name: { type: 'string' },
           price: { type: 'number', description: 'Bs. Con priceVariable es el precio "Desde"' },
-          priceVariable: { type: 'boolean' }, featured: { type: 'boolean' },
+          priceVariable: { type: 'boolean', description: 'true cuando el precio es «desde»' }, featured: { type: 'boolean' },
+          categoria: { type: 'string', description: 'Solo salón de belleza: nombre de la categoría (ej. "Cortes", "Uñas"). Las categorías se crean en el orden en que aparecen. Máx. 20, hasta 30 caracteres. En otros tipos se ignora.' },
           duration: { type: 'number', description: 'Minutos, entero de 5 a 480 (ej. 10, 35, 210, 240)' },
           availableDays: { type: 'array', items: DIA },
         },
@@ -161,10 +162,22 @@ export function resumenSolicitud(data) {
     `Sucursales (${data.sucursales.length}):`,
     ...data.sucursales.map((s) => `  - ${s.name}: ${s.address}${s.phone ? ` · ${s.phone}` : ''}`),
     `Servicios (${data.servicios.length}):`,
-    ...data.servicios.map((s) => `  - ${s.name}: ${s.priceVariable ? 'desde ' : ''}Bs ${s.price} · ${s.duration} min · ${s.availableDays.length === 7 ? 'todos los días' : s.availableDays.join(', ')}`),
+    ...lineasServicios(data.servicios),
     `Profesionales (${data.profesionales.length}):`,
     ...data.profesionales.map((p) => `  - ${`${p.firstName} ${p.lastName || ""}`.trim()}${p.active ? '' : ' (inactivo)'} · ${p.branch} · ${p.services.map((a) => nombreSvc[a.serviceId] + (a.customPrice !== null ? ` (Bs ${a.customPrice})` : '')).join(', ')}`),
   ].filter(Boolean).join('\n');
+}
+
+function lineasServicios(servicios) {
+  const linea = (s, sangria) => `${sangria}- ${s.name}: ${s.priceVariable ? 'desde ' : ''}Bs ${s.price} · ${s.duration} min · ${s.availableDays.length === 7 ? 'todos los días' : s.availableDays.join(', ')}`;
+  const cats = [];
+  for (const s of servicios) if (s.categoria && !cats.includes(s.categoria)) cats.push(s.categoria);
+  if (!cats.length) return servicios.map((s) => linea(s, '  '));
+  const sinCat = servicios.filter((s) => !s.categoria);
+  return [
+    ...cats.flatMap((c) => [`  ${c}:`, ...servicios.filter((s) => s.categoria === c).map((s) => linea(s, '    '))]),
+    ...(sinCat.length ? ['  Otros (sin categoría):', ...sinCat.map((s) => linea(s, '    '))] : []),
+  ];
 }
 
 const textResult = (text, extra = {}) => ({ content: [{ type: 'text', text }], ...extra });

@@ -295,6 +295,10 @@ const savedTag = () => `${ic('save')}${UI.savedAt ? 'Guardado en este dispositiv
 const getPath = (o, p) => p.split('.').reduce((x, k) => (x == null ? x : x[k]), o);
 function setPath(o, p, v) { const ks = p.split('.'); const l = ks.pop(); ks.reduce((x, k) => x[k], o)[l] = v; }
 const typeLabel = (k) => (BIZ_TYPES.find((x) => x[0] === k) || ['', '—'])[1];
+// Categorías de servicios: solo salón de belleza (como en el Admin).
+const usesCategories = () => DATA.negocio.businessType === 'salon';
+const svcCategories = () => { const out = []; DATA.servicios.forEach((s) => { const c = (s.categoria || '').trim(); if (c && !out.some((x) => x.toLowerCase() === c.toLowerCase())) out.push(c); }); return out; };
+const catTag = (s) => (usesCategories() && (s.categoria || '').trim() ? esc(s.categoria.trim()) + ' · ' : '');
 const svcById = (id) => DATA.servicios.find((s) => s.tempId === id);
 const fullName = (p) => `${p.firstName} ${p.lastName}`.trim();
 const durLabel = (d) => fmtDur(d);
@@ -354,7 +358,7 @@ function field(path, label, opts = {}) {
   let ctl;
   if (opts.type === 'select') ctl = `<select class="inp ${bd}" id="${id}" data-bind="${bind}" ${opts.rerender ? 'data-rr="1"' : ''}>${opts.ph ? `<option value="">${esc(opts.ph)}</option>` : ''}${opts.options.map(([k, l]) => `<option value="${esc(k)}" ${String(v) === String(k) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   else {
-    const input = `<input class="inp ${bd}" id="${id}" data-bind="${bind}" type="${opts.type || 'text'}" value="${esc(v)}" placeholder="${esc(opts.ph || '')}" ${opts.mode ? `inputmode="${opts.mode}"` : ''} autocomplete="${opts.auto || 'off'}" ${opts.min != null ? `min="${opts.min}"` : ''} ${opts.step ? `step="${opts.step}"` : ''} maxlength="${opts.max || 120}" ${opts.rerender ? 'data-rr="1"' : ''}>`;
+    const input = `<input class="inp ${bd}" id="${id}" data-bind="${bind}" type="${opts.type || 'text'}" value="${esc(v)}" placeholder="${esc(opts.ph || '')}" ${opts.mode ? `inputmode="${opts.mode}"` : ''} autocomplete="${opts.auto || 'off'}" ${opts.min != null ? `min="${opts.min}"` : ''} ${opts.step ? `step="${opts.step}"` : ''} maxlength="${opts.max || 120}" ${opts.list ? `list="${opts.list}"` : ''} ${opts.rerender ? 'data-rr="1"' : ''}>`;
     ctl = opts.prefix ? `<div class="prefix"><span>${esc(opts.prefix)}</span>${input}</div>` : input;
   }
   return `<div class="fld ${opts.full ? 'full' : ''}"><label for="${id}">${esc(label)}${opts.optional ? ' <span class="opt-t">(opcional)</span>' : ''}</label>${ctl}${opts.hint ? `<span class="hint">${opts.hint}</span>` : ''}${er}</div>`;
@@ -456,7 +460,7 @@ function stServicios() {
   ${errBox('servicios')}
   ${DATA.servicios.length ? `<div class="items">${DATA.servicios.map((s, k) => `<div class="item"><span class="av" style="border-radius:10px">${s.image ? `<img src="${esc(s.image)}" alt="">` : ic('tag')}</span>
       <div class="grow"><b>${esc(s.name)}</b>${s.featured ? ' <span class="pill">Destacado</span>' : ''}
-      <div class="meta num">${priceLabel(s)} · ${durLabel(s.duration)}${s.availableDays.length < 7 ? ' · ' + esc(s.availableDays.map((d) => DAYS_S[DAY_NAMES.indexOf(d)]).join(' ')) : ''}</div></div>
+      <div class="meta num">${catTag(s)}${priceLabel(s)} · ${durLabel(s.duration)}${s.availableDays.length < 7 ? ' · ' + esc(s.availableDays.map((d) => DAYS_S[DAY_NAMES.indexOf(d)]).join(' ')) : ''}</div></div>
       <button class="btn btn-sm icon-btn" data-a="svcEdit" data-k="${k}" aria-label="Editar ${esc(s.name)}">${ic('edit')}</button><button class="btn btn-sm btn-ghost btn-danger icon-btn" data-a="svcDel" data-k="${k}" aria-label="Eliminar ${esc(s.name)}">${ic('trash')}</button></div>`).join('')}</div>`
     : `<div class="block empty">Todavía no agregaste servicios.</div>`}
   <button class="btn btn-primary" style="margin-top:14px" data-a="svcNew">${ic('plus')}Agregar servicio</button>`;
@@ -479,7 +483,7 @@ function summaryHTML(withEdit) {
   return `${rv(0, 'Negocio', `<dl class="kv"><dt>Nombre</dt><dd>${esc(n.name)}</dd><dt>Tipo</dt><dd>${esc(typeLabel(n.businessType))}</dd><dt>Ciudad</dt><dd>${esc(n.city)}</dd><dt>Propietario</dt><dd>${esc(n.ownerName)}</dd><dt>Teléfono</dt><dd class="num">+591 ${esc(n.phone)}</dd><dt>Correo del administrador</dt><dd>${esc(n.ownerEmail)}</dd>${h.slogan ? `<dt>Eslogan</dt><dd>${esc(h.slogan)}</dd>` : ''}${h.logo || h.cover ? `<dt>Imágenes</dt><dd class="row">${h.logo ? `<img src="${esc(h.logo)}" alt="Logo" style="width:44px;height:44px;border-radius:10px;object-fit:cover">` : ''}${h.cover ? `<img src="${esc(h.cover)}" alt="Portada" style="width:88px;height:44px;border-radius:8px;object-fit:cover">` : ''}</dd>` : ''}</dl>`)}
     ${rv(1, 'Horario y pagos', `<dl class="kv"><dt>Horario</dt><dd>${esc(scheduleText(B.schedule))}</dd><dt>Anticipación</dt><dd>${Number(B.minAdvanceMinutes) ? esc(B.minAdvanceMinutes) + ' minutos' : 'Sin anticipación mínima'}</dd><dt>Métodos de pago</dt><dd>${esc(B.paymentMethods.join(', '))}</dd></dl>`)}
     ${rv(2, `Sucursales · ${DATA.sucursales.length}`, `<div class="lines">${DATA.sucursales.map((b) => `<div><b>${esc(b.name)}</b><div class="small muted">${esc(b.address)}${b.phone ? ' · ' + esc(b.phone) : ''}</div>${b.schedule ? `<div class="small muted">${esc(b.schedule)}</div>` : ''}</div>`).join('')}</div>`)}
-    ${rv(3, `Servicios · ${DATA.servicios.length}`, `<div class="lines">${DATA.servicios.map((s) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b>${esc(s.name)}</b>${s.featured ? ' <span class="pill">Destacado</span>' : ''}<div class="small muted">${s.availableDays.length === 7 ? 'Todos los días' : esc(s.availableDays.map((d) => DAYS_S[DAY_NAMES.indexOf(d)]).join(' '))}</div></div><span class="num small" style="white-space:nowrap">${priceLabel(s)} · ${durLabel(s.duration)}</span></div>`).join('')}</div>`)}
+    ${rv(3, `Servicios · ${DATA.servicios.length}`, `<div class="lines">${DATA.servicios.map((s) => `<div class="row" style="justify-content:space-between;flex-wrap:nowrap;align-items:flex-start"><div class="grow"><b>${esc(s.name)}</b>${s.featured ? ' <span class="pill">Destacado</span>' : ''}<div class="small muted">${catTag(s)}${s.availableDays.length === 7 ? 'Todos los días' : esc(s.availableDays.map((d) => DAYS_S[DAY_NAMES.indexOf(d)]).join(' '))}</div></div><span class="num small" style="white-space:nowrap">${priceLabel(s)} · ${durLabel(s.duration)}</span></div>`).join('')}</div>`)}
     ${rv(4, `Profesionales · ${DATA.profesionales.length}`, `<div class="lines">${DATA.profesionales.map((p) => `<div><b>${esc(fullName(p))}</b>${p.active ? '' : ' <span class="pill">Inactivo</span>'}<div class="small muted">${esc(p.branch)} · ${esc(p.services.map((a) => { const s = svcById(a.serviceId); return s ? s.name + (a.customPrice != null && a.customPrice !== '' ? ` (${bs(a.customPrice)})` : '') : ''; }).filter(Boolean).join(', '))}</div><div class="small muted">${esc(scheduleText(p.availability, 'Descanso'))}</div></div>`).join('')}</div>`)}`;
 }
 function stRevision() {
@@ -529,6 +533,7 @@ function modalBody() {
   </div>`;
   if (M.kind === 'svc') return `<div class="form">
     ${field('name', 'Nombre del servicio', { root: 'draft', full: true, ph: 'Ej. Corte clásico' })}
+    ${usesCategories() ? field('categoria', 'Categoría', { root: 'draft', full: true, optional: true, ph: 'Ej. Cortes, Uñas, Maquillaje', max: 30, list: 'catList', hint: 'Agrupa los servicios en el enlace de reservas y en WhatsApp.' }) + `<datalist id="catList">${svcCategories().map((c) => `<option value="${esc(c)}">`).join('')}</datalist>` : ''}
     ${imgField('@image', 'Foto del servicio', '', { max: 1200 })}
     ${field('price', d.priceVariable ? 'Precio mínimo' : 'Precio', { root: 'draft', prefix: 'Bs', type: 'number', mode: 'decimal', min: 0, step: 1, ph: '100' })}
     ${(() => { const custom = d.durSel === 'custom' || !DURATIONS.some((x) => x[0] === String(d.duration));
@@ -600,6 +605,8 @@ function saveModal() {
     if (M.isNew && DATA.servicios.length >= 150) e.name = 'Puedes registrar hasta 150 servicios desde aquí.';
     if (Object.keys(e).length) { M.errs = e; renderLayer(); return; }
     d.name = d.name.trim(); d.price = String(pr); d.duration = String(du); delete d.durSel;
+    d.categoria = (d.categoria || '').replace(/\s+/g, ' ').trim().slice(0, 30);
+    const igual = svcCategories().find((c) => c.toLowerCase() === d.categoria.toLowerCase()); if (igual) d.categoria = igual;
     if (M.isNew) DATA.servicios.push(d); else DATA.servicios[M.k] = d;
   }
   if (M.kind === 'pro') {

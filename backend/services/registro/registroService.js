@@ -13,7 +13,7 @@ import { getNegocioAccess } from '../capabilities/capabilityService.js';
 import { getLimit } from '../capabilities/capabilityModel.js';
 import { quotaState } from '../capabilities/quotaService.js';
 import {
-  sanitizeRegistro, buildHeroConfig, buildBusinessSettings, buildSucursalDoc,
+  sanitizeRegistro, buildHeroConfig, buildBusinessSettings, buildServiceCategories, buildSucursalDoc,
   buildServicioDoc, buildProfesionalDoc, baseUsername, pickPin,
 } from './registroModel.js';
 
@@ -124,7 +124,8 @@ export async function createFromSolicitud(id, { planId, trialDays } = {}) {
   const nowIso = new Date().toISOString();
   try {
     // Configuración → Negocio
-    await negocioRef.set({ heroConfig: buildHeroConfig(data), businessSettings: buildBusinessSettings(data) }, { merge: true });
+    const serviceCategories = buildServiceCategories(data);
+    await negocioRef.set({ heroConfig: buildHeroConfig(data), businessSettings: buildBusinessSettings(data, serviceCategories) }, { merge: true });
 
     // Sucursales (como POST /api/negocio/sucursales)
     for (const s of data.sucursales) {
@@ -140,7 +141,7 @@ export async function createFromSolicitud(id, { planId, trialDays } = {}) {
       const s = data.servicios[i];
       const sid = `s${i + 1}`;
       const ref = negocioRef.collection('servicios').doc(sid);
-      await ref.set(buildServicioDoc(s, base + i));
+      await ref.set(buildServicioDoc(s, base + i, serviceCategories));
       written.push(ref);
       serviceIdMap[s.tempId] = sid;
     }
