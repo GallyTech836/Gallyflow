@@ -270,6 +270,12 @@ function horaEscrita(texto, slots = []) {
   return fmt(h);
 }
 
+// Fila tocada en una lista de horarios ("h:2026-12-17:19:30:<profesional>").
+function leerIdHora(texto) {
+  const m = String(texto || '').match(/^h:(\d{4}-\d{2}-\d{2}):(\d{2}:\d{2}):(.*)$/);
+  return m ? { fecha: m[1], hora: m[2], staffId: m[3] } : null;
+}
+
 // Conversaciones creadas antes de los servicios múltiples guardaban selectedService.
 function serviciosDe(conv) {
   if (Array.isArray(conv.selectedServices) && conv.selectedServices.length) return conv.selectedServices;
@@ -673,15 +679,6 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
     conversation = await updateConversation(negocioId, phone, { lastMessageId: messageId });
   }
 
-  // Cliente que llega desde un anuncio (Click to WhatsApp: viene `referral`,
-  // o el texto típico "Quiero más información"): saludo + qué información
-  // desea. Con referral se reinicia lo que estuviera a medias; solo por texto,
-  // únicamente si estaba en el inicio (para no cortar una reserva en curso).
-  if (esMensajeDeAnuncio(message, referral) && (referral || expirada || conversation.currentFlow === 'welcome')) {
-    if (conversation.currentFlow !== 'welcome') conversation = await resetConversation(negocioId, phone);
-    return responder(await bienvenidaAnuncio(), conversation);
-  }
-
   // Anticipos: foto o PDF mientras una reserva espera el anticipo = comprobante.
   const archivosRecibidos = (Array.isArray(media) ? media : [media]).filter(Boolean);
   if (archivosRecibidos.some(esComprobante) && conversation.currentFlow !== 'collecting_intake') {
@@ -695,6 +692,17 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
   if (esAvisoDeAnticipo(texto) && conversation.currentFlow !== 'collecting_intake') {
     const respuesta = await responderAvisoDeAnticipo();
     if (respuesta) return respuesta;
+  }
+
+  // Va DESPUÉS de los anticipos: un comprobante que llega con la marca del
+  // anuncio es un comprobante, no un cliente nuevo.
+  // Cliente que llega desde un anuncio (Click to WhatsApp: viene `referral`,
+  // o el texto típico "Quiero más información"): saludo + qué información
+  // desea. Con referral se reinicia lo que estuviera a medias; solo por texto,
+  // únicamente si estaba en el inicio (para no cortar una reserva en curso).
+  if (esMensajeDeAnuncio(message, referral) && (referral || expirada || conversation.currentFlow === 'welcome')) {
+    if (conversation.currentFlow !== 'welcome') conversation = await resetConversation(negocioId, phone);
+    return responder(await bienvenidaAnuncio(), conversation);
   }
 
   if (expirada) {
@@ -1028,10 +1036,32 @@ async function motor({ negocioId, phone, message, messageId, branch = null, refe
         return responder(mensajeFechas(dias), conversation);
       }
       const slots = conversation.availableSlotsCache || [];
+      const tocada = leerIdHora(texto);
       // Número de la lista (lo que manda la lista) u hora escrita ("10:30", "a las 3").
       // Antes "10:30" se leía como la opción 10 de la lista.
-      const escrita = /^\d{1,2}$/.test(texto) ? null : horaEscrita(texto, slots);
-      const hora = escrita ? (slots.includes(escrita) ? escrita : null) : (/^\d{1,2}$/.test(texto) ? slots[parseInt(texto, 10) - 1] : null);
+      const escrita = tocada || /^\d{1,2}$/.test(texto) ? null : horaEscrita(texto, slots);
+      let hora = escrita ? (slots.includes(escrita) ? escrita : null) : (/^\d{1,2}$/.test(texto) ? slots[parseInt(texto, 10) - 1] : null);
+      // Tocó una fila: trae su propio día y hora, aunque sea de una lista anterior.
+      if (tocada) {
+        if (tocada.staffId !== String(conversation.selectedStaff?.id || '')) {
+          return responder(prefijo('Esa opción era de un mensaje anterior 🙂 Elige aquí:', mensajeHoras(slots, conversation.selectedDate)), conversation);
+        }
+        const mismoDia = tocada.fecha === conversation.selectedDate;
+        const libres = mismoDia
+          ? slots
+          : tocada.fecha < isoLocal(ahoraNegocio())
+            ? []
+            : await slotsParaFecha(context, prosElegidos(context, conversation), tocada.fecha, totalDuracion(conversation));
+        if (!mismoDia && libres.length) {
+          conversation = await updateConversation(negocioId, phone, {
+            currentFlow: 'choosing_time', selectedDate: tocada.fecha, availableSlotsCache: libres,
+          });
+        }
+        if (!libres.includes(tocada.hora)) {
+          return responder(prefijo('Esa hora ya no está libre. Estos son los horarios disponibles:', mensajeHoras(conversation.availableSlotsCache || [], conversation.selectedDate)), conversation);
+        }
+        hora = tocada.hora;
+      }
       if (!hora && escrita) {
         return responder(prefijo('Esa hora no está libre. Estos son los horarios disponibles:', mensajeHoras(slots, conversation.selectedDate)), conversation);
       }
@@ -2609,8 +2639,12 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
       page: paginaActual(),
     });
   }
-  // Algunas horas de la lista (ej. solo la tarde); los ids siguen siendo la posición
-  // en la lista completa para que el toque elija la hora correcta.
+  // Id de una fila de horarios: día, hora y profesional. Antes era la posición en
+  // la lista, y al tocar una lista anterior se reservaba otra hora de otro día.
+  function idHora(fecha, hora) {
+    return fecha ? `h:${fecha}:${hora}:${conversation.selectedStaff?.id || ''}` : undefined;
+  }
+  // Algunas horas de la lista (ej. solo la tarde).
   function mensajeHorasDe(todas, visibles, fecha, nombre) {
     const dia = fecha ? fechaLegible(fecha) : '';
     const titulo = `Horarios ${nombre} para ${dia}:`;
@@ -2618,7 +2652,7 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
       texto: `${titulo}\n\n${visibles.map((h) => `${todas.indexOf(h) + 1}. ${h}`).join('\n')}\n\n(Escribe "otro dia" para elegir otra fecha)`,
       cuerpo: titulo,
       boton: 'Ver horarios',
-      items: visibles.map((h) => ({ id: String(todas.indexOf(h) + 1), title: h })),
+      items: visibles.map((h) => ({ id: idHora(fecha, h), title: h })),
       fijas: [{ id: 'otrodia', title: '📅 Otro día' }],
       etiquetaMas: 'Más horarios →',
     });
@@ -2632,7 +2666,7 @@ Escribe "precios", "ubicación" o "1" para agendar ${g('appointment', 'un', 'una
       texto: `${titulo}\n\n${listaNumerada(slots, (h) => h)}\n\n(Escribe "otro dia" para elegir otra fecha)`,
       cuerpo: titulo,
       boton: 'Ver horarios',
-      items: slots.map((h) => ({ title: h })),
+      items: slots.map((h) => ({ id: idHora(fecha, h), title: h })),
       fijas: [{ id: 'otrodia', title: '📅 Otro día' }],
       etiquetaMas: 'Más horarios →',
       page: paginaActual(),

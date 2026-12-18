@@ -31,7 +31,7 @@ mock.module('../services/capabilities/capabilityService.js', {
   },
 });
 
-const { assistantEngine } = await import('../services/assistantEngine/engine.js');
+const { assistantEngine, olvidarDia } = await import('../services/assistantEngine/engine.js');
 const { invalidateBusinessContext } = await import('../services/appointments/businessContext.js');
 const S = await import('../services/anticipos/anticipoService.js');
 
@@ -223,5 +223,81 @@ describe('Asistente: anticipo de una reserva del link', () => {
     citaDelLink({ status: 'confirmed', deposit: { amount: 50, status: 'paid', createdAt: new Date().toISOString() } });
     const r = await say(AVISO);
     assert.match(body(r), /ya está confirmado/);
+  });
+
+  // Caso real (17 dic 2026): el mensaje venía marcado como de un anuncio y el bot
+  // contestaba "Tienes una cita..." sin registrar el comprobante.
+  test('comprobante con la marca de un anuncio: se registra y al confirmar se avisa', async () => {
+    citaDelLink();
+    const r = await assistantEngine({
+      negocioId: 'neg', phone, message: AVISO, media: [{ id: 'm1', mimeType: 'image/jpeg' }], referral: { source_type: 'ad', source_id: '1' },
+    });
+    assert.match(body(r), /Recibí tu comprobante/);
+    assert.equal(db._get(`${N}/citas/link1`).deposit.waPhone, phone);
+    await S.confirmDeposit('neg', 'link1', { actor: { uid: 'admin' } });
+    assert.equal(whatsapp.length, 1);
+  });
+});
+
+// Caso real: tocó 19:30 en la lista de un día después de abrir otro día, y el
+// bot reservó la hora que estaba en esa posición en el otro día (11:30).
+describe('Asistente: tocar una hora de una lista anterior', () => {
+  beforeEach(seed);
+  const filas = (r) => r.interactive.action.sections[0].rows;
+  const horas = (r) => filas(r).filter((f) => /^\d{2}:\d{2}$/.test(f.title));
+  const horario = (start, end) => DIAS.map((day) => ({ day, status: 'Disponible', start, end }));
+
+  // Dos listas de días distintos con horas distintas: A (pasado mañana) y B (el siguiente).
+  async function dosListas() {
+    const iso = (n) => new Date(Date.now() - 4 * 3600e3 + n * 864e5).toISOString().slice(0, 10);
+    db._set(`${N}/profesionales/ana`, { name: 'Ana', active: true, availability: horario('09:00', '20:00'), services: [{ serviceId: 's1' }] });
+    db._set(`${N}/horariosBloqueados/b1`, { date: iso(2), startTime: '09:00', endTime: '16:00', professionalId: 'ana', barberId: 'ana' });
+    await say('hola'); await say('1'); await say('1');
+    const abrir = async (n) => {
+      await say('choosing_time|otrodia');
+      const conv = db._get(`${N}/assistantConversations/${phone}`);
+      return say(`choosing_date|${conv.dateOptionsCache.findIndex((d) => d.id === iso(n)) + 1}`);
+    };
+    const a = await abrir(2);
+    const b = await abrir(3);
+    return { a, b, diaA: iso(2), diaB: iso(3) };
+  }
+
+  test('reserva el día y la hora que tocó, no la posición en la última lista', async () => {
+    const { a, b, diaA } = await dosListas();
+    const fila = horas(a)[5];
+    assert.notEqual(fila.title, horas(b)[5].title);
+    await say(fila.id);
+    await say('Bruno Rivero');
+    const [cita] = db._list(`${N}/citas`);
+    assert.equal(cita.date, diaA);
+    assert.equal(cita.time, fila.title);
+  });
+
+  test('la lista actual sigue funcionando, con toque o con número escrito', async () => {
+    const { b, diaB } = await dosListas();
+    await say('3');
+    await say('Bruno Rivero');
+    const [cita] = db._list(`${N}/citas`);
+    assert.equal(cita.date, diaB);
+    assert.equal(cita.time, horas(b)[2].title);
+  });
+
+  test('si esa hora ya se ocupó, avisa y muestra los horarios de ese día', async () => {
+    const { a, diaA } = await dosListas();
+    const fila = horas(a)[5];
+    db._set(`${N}/citas/otra`, { date: diaA, time: fila.title, duration: 30, status: 'confirmed', professionalId: 'ana', barberId: 'ana' });
+    olvidarDia('neg', diaA);
+    const r = await say(fila.id);
+    assert.match(body(r), /ya no está libre/);
+    assert.ok(!horas(r).some((f) => f.title === fila.title));
+    assert.equal(db._list(`${N}/citas`).length, 1);
+  });
+
+  test('una lista de otro profesional no se mezcla con el actual', async () => {
+    const { b } = await dosListas();
+    const r = await say(horas(b)[0].id.replace(/:ana$/, ':otro'));
+    assert.match(body(r), /mensaje anterior/);
+    assert.equal(db._list(`${N}/citas`).length, 0);
   });
 });
