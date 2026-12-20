@@ -1,0 +1,191 @@
+// Metas y bonos: avance, bono ganado (y quitado si se anula una cita), cobro
+// del profesional con el bono incluido y pago del bono desde el Admin.
+// Ejecutar:  cd backend && npm test
+
+import { test, describe, before, beforeEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { createFakeDb, FieldValue } from './helpers/fakeFirestore.js';
+import { createFakeRouter, runRoute } from './helpers/fakeExpress.js';
+
+const db = createFakeDb();
+const router = createFakeRouter();
+const pasa = (req, res, next) => next();
+const avisos = [];
+
+mock.module('../config/firebase.js', { namedExports: { db } });
+mock.module('firebase-admin/firestore', { namedExports: { FieldValue } });
+mock.module('express', { namedExports: { Router: () => router } });
+mock.module('../middlewares/auth.middleware.js', { namedExports: { identifyRequester: pasa } });
+mock.module('../middlewares/session.middleware.js', { namedExports: { requireSession: pasa } });
+mock.module('../middlewares/rateLimit.middleware.js', { namedExports: { financePinRateLimit: pasa } });
+mock.module('../services/capabilities/capabilityService.js', { namedExports: { requireCapability: () => pasa } });
+mock.module('../services/notificationService.js', {
+  namedExports: { sendNotification: async (n) => { avisos.push(n); return {}; }, sendSupportAlert: async () => ({}) },
+});
+
+await import('../routes/cash.routes.js');
+await import('../routes/metas.routes.js');
+const M = await import('../services/metas/metaModel.js');
+const { olvidarMetas } = await import('../services/metas/metaService.js');
+
+const N = 'negocios/negM';
+const ADMIN = { verified: true, rol: 'admin', uid: 'uidA', email: 'dueno@negocio.bo' };
+const BARBER = (uid) => ({ verified: true, rol: 'barber', uid, negocioId: 'negM' });
+const call = (method, path, { body = {}, actor = ADMIN, query = {} } = {}) => runRoute(router, method, path, { actor, body, query });
+const hoy = M.todayIn();
+
+let n = 0;
+function cita(data = {}) {
+  const id = `c${++n}`;
+  db._set(`${N}/citas/${id}`, {
+    status: 'completed', date: hoy, time: '10:00', clientName: 'Cliente', branch: 'Central',
+    services: [{ serviceId: 'corte', serviceName: 'Corte', price: 50 }], price: 50,
+    professionalId: 'p1', barberId: 'p1', ...data,
+  });
+  return id;
+}
+const meta = (proId, m) => db._set(`${N}/profesionales/${proId}`, { ...db._get(`${N}/profesionales/${proId}`), meta: m });
+
+before(() => {
+  db._set(N, { adminUid: 'uidA', businessSettings: { paymentMethods: ['Efectivo', 'Transferencia'] } });
+  db._set(`${N}/sucursales/s1`, { name: 'Central' });
+  db._set(`${N}/servicios/corte`, { name: 'Corte', price: 50 });
+  db._set(`${N}/servicios/barba`, { name: 'Barba', price: 30 });
+  const svc = [{ serviceId: 'corte', commissionEnabled: true, type: '%', value: 50 }, { serviceId: 'barba', commissionEnabled: true, type: '%', value: 50 }];
+  for (const [id, name] of [['p1', 'Matías'], ['p2', 'Sofía']]) {
+    db._set(`${N}/profesionales/${id}`, { name, branch: 'Central', services: svc });
+    db._set(`usuarios/${id}`, { rol: 'barber', negocioId: 'negM' });
+  }
+});
+beforeEach(() => { avisos.length = 0; olvidarMetas('negM'); });
+
+describe('modelo', () => {
+  test('periodos: mes y semana de lunes a domingo', () => {
+    assert.deepEqual(M.periodFor('mes', '2026-12-17'), { key: 'mes-2026-12', start: '2026-12-01', end: '2026-12-31', label: 'diciembre', daysLeft: 14 });
+    const s = M.periodFor('semana', '2026-12-17');
+    assert.equal(s.start, '2026-12-14');
+    assert.equal(s.end, '2026-12-20');
+    assert.equal(s.key, 'semana-2026-12-14');
+    assert.equal(M.periodFor('mes', '2026-02-10').end, '2026-02-28');
+  });
+
+  test('normaliza la configuración', () => {
+    assert.equal(M.normalizeMeta(null), null);
+    assert.equal(M.normalizeMeta({ enabled: false, target: 10 }), null);
+    assert.equal(M.normalizeMeta({ target: 0 }), null);
+    assert.deepEqual(M.normalizeMeta({ target: '200', bonus: '100' }), { enabled: true, type: 'servicios', period: 'mes', target: 200, bonus: 100, serviceIds: [] });
+  });
+
+  test('cuenta cada servicio de citas finalizadas del profesional; monto y filtro de servicios', () => {
+    const p = M.periodFor('mes', '2026-12-17');
+    const citas = [
+      { status: 'completed', date: '2026-12-02', professionalId: 'p1', price: 70, services: [{ serviceId: 'corte', price: 50 }, { serviceId: 'barba', price: 30 }] },
+      { status: 'completed', date: '2026-12-03', barberId: 'p1', serviceId: 'corte', price: 50 },
+      { status: 'cancelled', date: '2026-12-03', professionalId: 'p1', serviceId: 'corte', price: 50 },
+      { status: 'completed', date: '2026-12-03', professionalId: 'p2', serviceId: 'corte', price: 50 },
+      { status: 'completed', date: '2026-11-30', professionalId: 'p1', serviceId: 'corte', price: 50 },
+    ];
+    const s = M.computeProgress(citas, M.normalizeMeta({ target: 4 }), 'p1', p);
+    assert.equal(s.count, 3);
+    assert.equal(s.value, 3);
+    assert.equal(s.pct, 75);
+    assert.equal(s.met, false);
+    const m = M.computeProgress(citas, M.normalizeMeta({ type: 'monto', target: 120 }), 'p1', p);
+    assert.equal(m.amount, 120); // 70 cobrado (con promo) + 50
+    assert.equal(m.met, true);
+    const soloCortes = M.computeProgress(citas, M.normalizeMeta({ target: 2, serviceIds: ['corte'] }), 'p1', p);
+    assert.equal(soloCortes.count, 2);
+    assert.equal(soloCortes.met, true);
+  });
+});
+
+describe('profesional', () => {
+  test('sin meta: no hay avance', async () => {
+    const r = await call('GET', '/staff/meta', { actor: BARBER('p2') });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.meta, null);
+    assert.equal(r.body.pendingBonusesTotal, 0);
+  });
+
+  test('avance, bono al llegar (un solo aviso) y bono quitado si se anula una cita', async () => {
+    meta('p1', { enabled: true, type: 'servicios', period: 'mes', target: 3, bonus: 40 });
+    cita(); cita();
+    let r = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(r.body.progress.value, 2);
+    assert.equal(r.body.progress.met, false);
+    assert.equal(r.body.bonus, null);
+
+    const tercera = cita();
+    olvidarMetas('negM');
+    r = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(r.body.progress.met, true);
+    assert.equal(r.body.bonus.amount, 40);
+    assert.equal(r.body.pendingBonusesTotal, 40);
+    assert.equal(avisos.length, 1);
+    assert.equal(avisos[0].tipo, 'META_CUMPLIDA');
+    assert.equal(avisos[0].targetProfessionalId, 'p1');
+
+    olvidarMetas('negM');
+    await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(avisos.length, 1); // no se repite
+
+    db._set(`${N}/citas/${tercera}`, { ...db._get(`${N}/citas/${tercera}`), status: 'cancelled' });
+    olvidarMetas('negM');
+    r = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(r.body.progress.met, false);
+    assert.equal(r.body.bonus, null);
+    assert.equal(db._list(`${N}/bonosMeta`).length, 0);
+    cita(); // vuelve a llegar
+  });
+
+  test('«Cobrar todo» incluye el bono y lo marca pagado', async () => {
+    olvidarMetas('negM');
+    const antes = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(antes.body.pendingBonusesTotal, 40);
+    const r = await call('POST', '/staff/commission-payments', { actor: BARBER('p1'), body: { startDate: hoy, endDate: hoy, method: 'Transferencia' } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.bonusAmount, 40);
+    assert.equal(r.body.servicesAmount, 75); // 3 cortes al 50%
+    assert.equal(r.body.monto, 115);
+    const despues = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(despues.body.bonus.paid, true);
+    assert.equal(despues.body.pendingBonusesTotal, 0);
+    // Pagado: aunque se anule una cita, el bono queda.
+    const [c] = db._list(`${N}/citas`).filter((x) => x.status === 'completed' && x.professionalId === 'p1');
+    db._set(`${N}/citas/${c.id}`, { ...c, status: 'cancelled' });
+    olvidarMetas('negM');
+    const r2 = await call('GET', '/staff/meta', { actor: BARBER('p1') });
+    assert.equal(r2.body.bonus.paid, true);
+  });
+});
+
+describe('admin', () => {
+  test('avance del equipo y pago de un bono (una sola vez, en efectivo sale de la caja)', async () => {
+    meta('p2', { enabled: true, type: 'monto', period: 'semana', target: 100, bonus: 25 });
+    cita({ professionalId: 'p2', barberId: 'p2' });
+    cita({ professionalId: 'p2', barberId: 'p2' });
+    const r = await call('GET', '/metas/equipo', { query: { fresh: '1' } });
+    assert.equal(r.status, 200);
+    const sofia = r.body.items.find((i) => i.professionalId === 'p2');
+    assert.equal(sofia.progress.value, 100);
+    assert.equal(sofia.progress.met, true);
+    assert.equal(sofia.progressText, 'Bs 100 de Bs 100');
+    const pend = r.body.pendingBonuses.find((b) => b.professionalId === 'p2');
+    assert.equal(pend.amount, 25);
+
+    const pago = await call('POST', `/metas/bonos/${pend.id}/pay`, { body: { method: 'Efectivo' } });
+    assert.equal(pago.status, 200);
+    assert.equal(pago.body.monto, 25);
+    assert.equal(pago.body.isCash, true);
+    const movs = db._list(`${N}/cajaMovimientos`);
+    assert.ok(movs.some((m) => m.amount === 25 && /Bono meta Sofía/.test(m.reason)));
+    const pagos = db._list(`${N}/commissionPayments`).filter((p) => p.kind === 'bono');
+    assert.equal(pagos.length, 1);
+
+    const otra = await call('POST', `/metas/bonos/${pend.id}/pay`, { body: { method: 'Efectivo' } });
+    assert.equal(otra.status, 409);
+
+    const r2 = await call('GET', '/metas/equipo', { query: { fresh: '1' } });
+    assert.equal(r2.body.pendingBonuses.some((b) => b.professionalId === 'p2'), false);
+  });
+});

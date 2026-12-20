@@ -392,7 +392,10 @@ async function correctCashSessionImpl(negocioId, sessionId, { pin, reason, chang
  * sucursal está cerrada, la salida queda pendiente y se descuenta de la
  * próxima caja que se abra.
  */
-async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, endDate, method, branchId, actor }) {
+// `includeBonos`: suma los bonos de metas ganados y sin pagar (hasta endDate).
+// Lo usa el cobro del profesional («Cobrar todo»); el pago del admin los paga
+// aparte desde «Metas y bonos» (registerBonusPayment).
+async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, endDate, method, branchId, actor, includeBonos = false }) {
   if (!barberId) throw new CashError(400, 'Falta el profesional.', 'BARBER_REQUIRED');
   if (!startDate || !endDate) throw new CashError(400, 'Falta el periodo.', 'RANGE_REQUIRED');
   const metodo = String(method || '').trim();
@@ -425,6 +428,7 @@ async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, e
     const ventasSnap = await tx.get(ventasCol.where('sellerId', '==', barberId));
     const entregasSnap = chargeSupplies ? await tx.get(invCol.where('professionalId', '==', barberId)) : null;
     const estadoSnap = isCash ? await tx.get(estadoRef(negocioId, scope.key)) : null;
+    const bonosSnap = includeBonos ? await tx.get(nRef.collection('bonosMeta').where('professionalId', '==', barberId)) : null;
 
     let servicesAmount = 0;
     const citaIds = [];
@@ -445,10 +449,20 @@ async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, e
       ventaIds.push(d.id);
     }
 
+    let bonusAmount = 0;
+    const bonoIds = [];
+    for (const d of bonosSnap ? bonosSnap.docs : []) {
+      const b = d.data();
+      if (b.paid === true || !(Number(b.amount) > 0) || String(b.reachedDate || '') > endDate) continue;
+      bonusAmount += Number(b.amount);
+      bonoIds.push(d.id);
+    }
+
     servicesAmount = round2(servicesAmount);
     productsAmount = round2(productsAmount);
-    const bruto = round2(servicesAmount + productsAmount);
-    if (citaIds.length === 0 && ventaIds.length === 0) throw new CashError(409, 'No hay comisiones pendientes en ese periodo.', 'NOTHING_TO_PAY');
+    bonusAmount = round2(bonusAmount);
+    const bruto = round2(servicesAmount + productsAmount + bonusAmount);
+    if (citaIds.length === 0 && ventaIds.length === 0 && bonoIds.length === 0) throw new CashError(409, 'No hay comisiones pendientes en ese periodo.', 'NOTHING_TO_PAY');
 
     const entregas = entregasSnap ? entregasSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
     const { deducted, items: deducciones } = planDeductions(pendingCharges(entregas, { barberId, endDate }), bruto);
@@ -459,6 +473,7 @@ async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, e
     const sessionId = conSalida ? (estadoSnap.exists ? estadoSnap.data().openSessionId || null : null) : null;
     for (const id of citaIds) tx.update(citasCol.doc(id), { commissionPaid: true, commissionPaymentId: pagoRef.id });
     for (const id of ventaIds) tx.update(ventasCol.doc(id), { commissionPaid: true, commissionPaymentId: pagoRef.id, commissionPaidAt: paidAt });
+    for (const id of bonoIds) tx.update(nRef.collection('bonosMeta').doc(id), { paid: true, paidAt, paymentId: pagoRef.id, paidMethod: metodo });
     const byId = new Map(entregas.map((m) => [m.id, m]));
     for (const ded of deducciones) {
       const m = byId.get(ded.id);
@@ -472,6 +487,7 @@ async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, e
       barberId, barberName: barber.name || '', amount: monto, citaIds, startDate, endDate,
       method: metodo, isCash: conSalida, paidAt, createdBy: actorInfo(actor),
       servicesAmount, productsAmount, grossAmount: bruto, ventaIds,
+      ...(bonoIds.length ? { bonusAmount, bonoIds } : {}),
       deductedAmount: deducted,
       deductions: deducciones.map((d) => ({ movementId: d.id, productName: d.productName, qty: d.qty, date: d.date, amount: d.amount })),
       cashMovementId: conSalida ? movRef.id : null, cashScopeKey: conSalida ? scope.key : null,
@@ -488,7 +504,63 @@ async function registerCommissionPaymentImpl(negocioId, { barberId, startDate, e
     }
     return {
       paymentId: pagoRef.id, monto, citaIds, ventaIds, method: metodo, isCash: conSalida,
-      grossAmount: bruto, servicesAmount, productsAmount, deductedAmount: deducted, deductions: pago.deductions,
+      grossAmount: bruto, servicesAmount, productsAmount, bonusAmount, bonoIds, deductedAmount: deducted, deductions: pago.deductions,
+      cashSessionId: sessionId, pendingCashSession: conSalida && !sessionId, scopeName: conSalida ? scope?.name || null : null,
+    };
+  });
+}
+
+/**
+ * El admin paga UN bono de meta. Igual que el pago de comisiones: transacción
+ * (no se paga dos veces), queda en commissionPayments y, en efectivo, sale de
+ * la caja de la sucursal del profesional (o de la elegida).
+ */
+async function registerBonusPaymentImpl(negocioId, { bonoId, method, branchId, actor }) {
+  const metodo = String(method || '').trim();
+  if (!isRealPaymentMethod(metodo)) throw new CashError(400, 'Elige cómo pagaste el bono.', 'METHOD_REQUIRED');
+  const nRef = negRef(negocioId);
+  const bonoRef = nRef.collection('bonosMeta').doc(String(bonoId || ''));
+  const previo = await bonoRef.get();
+  if (!previo.exists) throw new CashError(404, 'Ese bono ya no existe.', 'NOT_FOUND');
+  const b0 = previo.data();
+  const barberSnap = await nRef.collection('profesionales').doc(String(b0.professionalId || '')).get();
+  const barber = barberSnap.exists ? { id: barberSnap.id, ...barberSnap.data() } : { id: b0.professionalId, name: b0.professionalName || '' };
+  const isCash = isCashMethod(metodo);
+  const scope = isCash ? await resolveScope(negocioId, { branchId, branchName: branchId ? null : barber.branch }).catch(() => null) : null;
+  if (isCash && !scope) throw new CashError(400, 'Elige de qué caja sale el efectivo.', 'SCOPE_REQUIRED');
+  const pagoRef = nRef.collection('commissionPayments').doc();
+  const movRef = movCol(negocioId).doc();
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(bonoRef);
+    const estadoSnap = isCash ? await tx.get(estadoRef(negocioId, scope.key)) : null;
+    if (!snap.exists) throw new CashError(404, 'Ese bono ya no existe.', 'NOT_FOUND');
+    const b = snap.data();
+    if (b.paid === true) throw new CashError(409, 'Ese bono ya está pagado.', 'ALREADY_PAID');
+    const monto = round2(b.amount);
+    if (!(monto > 0)) throw new CashError(409, 'Ese bono no tiene monto.', 'NOTHING_TO_PAY');
+    const paidAt = nowIso();
+    const conSalida = isCash;
+    const sessionId = conSalida ? (estadoSnap.exists ? estadoSnap.data().openSessionId || null : null) : null;
+    tx.update(bonoRef, { paid: true, paidAt, paymentId: pagoRef.id, paidMethod: metodo });
+    tx.set(pagoRef, {
+      barberId: barber.id, barberName: barber.name || '', amount: monto, citaIds: [], ventaIds: [],
+      startDate: b.periodStart, endDate: b.periodEnd, method: metodo, isCash: conSalida, paidAt, createdBy: actorInfo(actor),
+      servicesAmount: 0, productsAmount: 0, bonusAmount: monto, bonoIds: [bonoRef.id], grossAmount: monto,
+      deductedAmount: 0, deductions: [], kind: 'bono',
+      cashMovementId: conSalida ? movRef.id : null, cashScopeKey: conSalida ? scope.key : null,
+      cashSessionId: sessionId, cashPendingSession: conSalida && !sessionId,
+    });
+    if (conSalida) {
+      tx.set(movRef, {
+        type: 'salida', source: 'comision', method: metodo, amount: monto,
+        reason: `Bono meta ${barber.name || ''}`.trim(), scopeKey: scope.key, sessionId,
+        commissionPaymentId: pagoRef.id, createdAt: paidAt, createdBy: actorInfo(actor), voided: false,
+        registeredWithoutOpenCash: !sessionId,
+      });
+    }
+    return {
+      paymentId: pagoRef.id, monto, method: metodo, isCash: conSalida, bonusAmount: monto, deductedAmount: 0,
       cashSessionId: sessionId, pendingCashSession: conSalida && !sessionId, scopeName: conSalida ? scope?.name || null : null,
     };
   });
@@ -683,4 +755,5 @@ export const addCashOut = limpiaMovs(addCashOutImpl);
 export const closeCash = limpiaMovs(closeCashImpl);
 export const correctCashSession = limpiaMovs(correctCashSessionImpl);
 export const registerCommissionPayment = limpiaMovs(registerCommissionPaymentImpl);
+export const registerBonusPayment = limpiaMovs(registerBonusPaymentImpl);
 export const changeCommissionPaymentMethod = limpiaMovs(changeCommissionPaymentMethodImpl);

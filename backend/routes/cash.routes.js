@@ -14,6 +14,7 @@ import { requireStaffMember } from '../middlewares/staffMember.middleware.js';
 import { financePinRateLimit } from '../middlewares/rateLimit.middleware.js';
 import { requireCapability } from '../services/capabilities/capabilityService.js';
 import { logger } from '../utils/logger.js';
+import { olvidarMetas } from '../services/metas/metaCache.js';
 import {
   CashError, getCurrentCash, listCashSessions, getCashSession, openCash, addCashOut, closeCash,
   correctCashSession, registerCommissionPayment, listCommissionPayments, changeCommissionPaymentMethod,
@@ -114,7 +115,8 @@ router.post('/staff/commission-payments', identifyRequester, requireSession, req
     method: req.body?.method,
     branchId: null,
     actor: req.actor,
-  });
+    includeBonos: true, // bonos de metas ganados y sin cobrar
+  }).then((r) => { olvidarMetas(req.negocioId); return r; });
 }));
 
 // Comisiones de productos del profesional (sus ventas y los insumos que se le

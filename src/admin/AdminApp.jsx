@@ -10,6 +10,7 @@ import { paymentStampFields } from '../shared/appointments/paymentStamp';
 import { isInClosedCash, closedCashPatch, CLOSED_CASH_DELETE_MESSAGE } from '../shared/cash/cashLock';
 import CashCard from './cash/CashCard';
 import CommissionPayModal from './cash/CommissionPayModal';
+import MetasPanel from './metas/MetasPanel';
 import CommissionDetail from './cash/CommissionDetail';
 import { payCommission } from './cash/cashApi';
 import { useBusinessSettings } from '../shared/businessSettings/useBusinessSettings';
@@ -4153,6 +4154,17 @@ const { heroConfig } = useHeroConfig(negocioId);
               ========================================== */}
           {activeTab === 'commissions' && (
             <div className="space-y-4">
+              {/* Metas y bonos (capacidad metasBonos, se activa por plan en Super Admin). */}
+              {hasFeature(planFeatures, 'metasBonos') && (
+                <MetasPanel
+                  negocioId={negocioId}
+                  professionals={barbers}
+                  services={services}
+                  branches={branches}
+                  paymentMethods={businessSettings.paymentMethods}
+                  onToast={(msg) => triggerToast(msg, 'success')}
+                />
+              )}
               {/* Fase 4: tabla en escritorio y tarjetas en celular; mismas cifras y acciones.
                   "Liquidar" se bloquea mientras guarda para no liquidar dos veces. */}
               <ResponsiveTable

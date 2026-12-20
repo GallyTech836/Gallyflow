@@ -29,7 +29,7 @@ const OLD_PRESETS = Object.fromEntries(before.LAUNCH_PLAN_PRESETS.map((p) => [p.
 const NEW_PRESETS = Object.fromEntries(now.LAUNCH_PLAN_PRESETS.map((p) => [p.id, p]));
 const EXISTING_PLANS = ['esencial', 'profesional', 'premium'];
 // Capacidades agregadas después del modelo congelado.
-const NEW_KEYS = ['registroServicios', 'vistaAgenda', 'promociones', 'finanzas'];
+const NEW_KEYS = ['registroServicios', 'vistaAgenda', 'promociones', 'finanzas', 'metasBonos'];
 // Promociones (nueva, activa por defecto en todos los planes) se promociona
 // como incluida: se quita al comparar lo que se vendía antes.
 const sinPromociones = (keys) => keys.filter((k) => k !== 'promociones');
@@ -127,8 +127,8 @@ describe('registroServicios: los planes actuales resuelven igual que antes', () 
     for (const id of EXISTING_PLANS) {
       const p = NEW_PRESETS[id];
       const nuevo = now.buildPlanFeatures(p.features, { vertical: p.vertical });
-      // Lo único nuevo al guardar: registroServicios apagada, vistaAgenda y promociones activas.
-      assert.deepEqual(nuevo, { ...storedFeatures(id), registroServicios: false, vistaAgenda: true, promociones: true, finanzas: false, anticipos: false }, id);
+      // Lo único nuevo al guardar: registroServicios, finanzas, anticipos y metasBonos apagadas; vistaAgenda y promociones activas.
+      assert.deepEqual(nuevo, { ...storedFeatures(id), registroServicios: false, vistaAgenda: true, promociones: true, finanzas: false, anticipos: false, metasBonos: false }, id);
       assertSameResolution({ planFeatures: nuevo }, `re-guardado ${id}`);
     }
   });
@@ -167,7 +167,7 @@ describe('registroServicios: los planes actuales resuelven igual que antes', () 
       );
       // Guardar un plan viejo (sin vertical) da lo mismo + las claves nuevas con su default.
       if (planFeatures) {
-        const nuevas = { registroServicios: false, vistaAgenda: true, promociones: true, finanzas: false, anticipos: false };
+        const nuevas = { registroServicios: false, vistaAgenda: true, promociones: true, finanzas: false, anticipos: false, metasBonos: false };
         assert.deepEqual(now.buildPlanFeatures(planFeatures), { ...expectedBuild(planFeatures), ...nuevas }, `buildPlanFeatures caso ${i}`);
         assert.deepEqual(now.buildPlanFeatures(planFeatures, { vertical: 'citas' }), { ...expectedBuild(planFeatures, { vertical: 'citas' }), ...nuevas }, `buildPlanFeatures citas caso ${i}`);
       }

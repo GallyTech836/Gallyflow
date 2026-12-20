@@ -22,8 +22,10 @@ const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { minimumFraction
  *  paymentMethods métodos configurados del negocio
  *  onPay(method) => Promise<{ ok, error?, data? }>
  *  who           'admin' (por defecto) | 'staff' (el profesional registra su cobro)
+ *  title         título (opcional; ej. "Pagar bono")
+ *  amountLabel   texto del monto (opcional; por defecto "Comisión pendiente")
  */
-export default function CommissionPayModal({ professional, amount, deducted = 0, periodLabel, paymentMethods = [], onPay, onClose, who = 'admin' }) {
+export default function CommissionPayModal({ professional, amount, deducted = 0, periodLabel, paymentMethods = [], onPay, onClose, who = 'admin', title = null, amountLabel = 'Comisión pendiente' }) {
   const descuento = Math.max(0, Number(deducted) || 0);
   const neto = Math.max(0, Math.round(((Number(amount) || 0) - descuento) * 100) / 100);
   const staff = who === 'staff';
@@ -61,14 +63,14 @@ export default function CommissionPayModal({ professional, amount, deducted = 0,
   }
 
   return (
-    <Modal open onClose={onClose} title={staff ? 'Cobrar comisiones' : 'Pagar comisiones'}
+    <Modal open onClose={onClose} title={title || (staff ? 'Cobrar comisiones' : 'Pagar comisiones')}
       description={staff ? (periodLabel || '') : `${professional?.name || ''}${periodLabel ? ` · ${periodLabel}` : ''}`} size="sm"
       footer={<><Button variant="secondary" onClick={onClose}>Cancelar</Button><Button onClick={submit} disabled={busy}>{busy ? 'Guardando…' : staff ? 'Registrar cobro' : 'Registrar pago'}</Button></>}>
       <div className="space-y-4">
         {descuento > 0 ? (
           <div className="space-y-1.5">
             <div className="flex items-baseline justify-between text-sm">
-              <span className="text-nexus-text-secondary">Comisión pendiente</span>
+              <span className="text-nexus-text-secondary">{amountLabel}</span>
               <span className="nx-num text-nexus-text">{bs(amount)}</span>
             </div>
             <div className="flex items-baseline justify-between text-sm">
@@ -82,7 +84,7 @@ export default function CommissionPayModal({ professional, amount, deducted = 0,
           </div>
         ) : (
           <div className="flex items-baseline justify-between">
-            <span className="text-sm text-nexus-text-secondary">Comisión pendiente</span>
+            <span className="text-sm text-nexus-text-secondary">{amountLabel}</span>
             <span className="text-xl font-bold text-nexus-primary nx-num">{bs(amount)}</span>
           </div>
         )}

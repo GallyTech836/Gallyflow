@@ -30,6 +30,8 @@ import { checkWorkingHours } from '../shared/appointments/workingHours';
 import { useConfirm, useToasts, Modal, Button, Field, Input, SegmentedControl, LoadingState } from '../shared/ui';
 import CommissionPayModal from '../admin/cash/CommissionPayModal';
 import { collectMyCommissions, getMyProductCommissions } from '../shared/cash/staffCommissionApi';
+import MetaProgressCard from '../shared/metas/MetaProgressCard';
+import { getMyMeta } from '../shared/metas/metasApi';
 import { usePromotions, usePromotionBranches } from '../shared/promotions/usePromotions';
 import { priceWithPromotions, promoInputsChanged } from '../shared/promotions/citaPromotions';
 import { getStatusCardClasses } from '../shared/appointments/statusModel';
@@ -1168,17 +1170,32 @@ const fetchByDate = async (subcollection, date) => {
     });
     return () => { cancelled = true; };
   }, [activeTab, canSeeCommissions, commissionPeriod, productCommTick]);
+  // Metas y bonos (capacidad `metasBonos`): avance del periodo y bonos ganados
+  // sin cobrar. Lo calcula el backend (solo sus citas del periodo, guardado 2 min);
+  // se pide al abrir Comisiones y después de cobrar.
+  const metasOn = canUseCapability('metasBonos');
+  const [myMeta, setMyMeta] = useState(null);
+  useEffect(() => {
+    if (activeTab !== 'comisiones' || !canSeeCommissions || !metasOn) return undefined;
+    let cancelled = false;
+    getMyMeta().then((r) => { if (!cancelled) setMyMeta(r.ok ? r.data : null); });
+    return () => { cancelled = true; };
+  }, [activeTab, canSeeCommissions, metasOn, productCommTick]);
+  // Bonos que entran en este cobro: los ganados hasta el fin del periodo elegido.
+  const bonosACobrar = (metasOn ? myMeta?.pendingBonuses || [] : []).filter((b) => String(b.reachedDate) <= commissionPeriod.endDate);
+  const bonosACobrarTotal = bonosACobrar.reduce((t, b) => t + (Number(b.amount) || 0), 0);
+
   const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const productSales = productComm?.sales || [];
   const productPendingSales = productSales.filter((v) => !v.paid);
   const productDeductions = productComm?.pendingDeductions || [];
-  const collectCount = pendingToCollect.length + productPendingSales.length;
-  const collectGross = round2(pendingToCollectAmount + (productComm?.productsPending || 0));
+  const collectCount = pendingToCollect.length + productPendingSales.length + bonosACobrar.length;
+  const collectGross = round2(pendingToCollectAmount + (productComm?.productsPending || 0) + bonosACobrarTotal);
   const collectDeducted = Math.min(round2(productComm?.pendingDeductionsTotal || 0), collectGross);
   const totalsWithProducts = {
-    total: round2(commissionSummary.comisionTotal + (productComm?.productsTotal || 0)),
+    total: round2(commissionSummary.comisionTotal + (productComm?.productsTotal || 0) + bonosACobrarTotal),
     paid: round2(commissionSummary.comisionPagada + (productComm?.productsPaid || 0)),
-    pending: round2(commissionSummary.comisionPendiente + (productComm?.productsPending || 0)),
+    pending: round2(commissionSummary.comisionPendiente + (productComm?.productsPending || 0) + bonosACobrarTotal),
   };
 
   // --- DATOS OPERATIVOS Y GRÁFICOS SEGÚN PERIODO ---
@@ -1833,6 +1850,8 @@ const fetchByDate = async (subcollection, date) => {
               <div className="space-y-6 animate-fade-in">
                 {renderUnifiedSelector(false)}
 
+                {metasOn && myMeta?.meta && <MetaProgressCard data={myMeta} />}
+
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 relative overflow-hidden">
                     <span className="block text-xs text-nexus-text-muted font-bold">{t('services')}</span>
@@ -1904,6 +1923,24 @@ const fetchByDate = async (subcollection, date) => {
                     )}
                   </div>
                 </div>
+
+                {bonosACobrar.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="text-base font-bold text-nexus-text">Bonos por metas</h3>
+                    {bonosACobrar.map((b) => (
+                      <div key={b.id} className="bg-nexus-success-bg border border-nexus-success/40 rounded-2xl p-4 flex items-center justify-between gap-4">
+                        <div className="min-w-0">
+                          <span className="block font-bold text-nexus-text text-xs truncate">Bono meta {b.periodLabel}</span>
+                          <span className="block text-xs text-nexus-success-text mt-1">Meta cumplida · {fechaCorta(b.reachedDate)}</span>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <span className="block text-sm font-bold text-nexus-text">Bs {b.amount}</span>
+                          <span className="text-xs font-bold text-nexus-warning-text">Pendiente</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
 
                 {productSales.length > 0 && (
                   <div className="space-y-2.5">

@@ -25,6 +25,12 @@ export function buildMessage(tipo, data = {}, terms = GENERIC_TERMS) {
     // Reserva del link público que pide anticipo: todavía no está confirmada.
     case 'RESERVA_POR_CONFIRMAR':
       return { titulo: '⏳ Reserva por confirmar', cuerpo: `${cliente} reservó${dia}${hora}. Se confirma cuando llegue el anticipo${monto}.` };
+    // Metas y bonos: el profesional llegó a su meta (le llega a él y al admin).
+    case 'META_CUMPLIDA':
+      return {
+        titulo: '🎯 Meta cumplida',
+        cuerpo: `${data.professionalName || 'Un profesional'} cumplió la meta de ${data.periodLabel || 'este periodo'}${monto ? `: bono${monto}` : ''}.`,
+      };
     case 'ANTICIPO_REPORTADO':
       if (data.comprobante === true) {
         return { titulo: '🧾 Llegó el comprobante del anticipo', cuerpo: `${cliente} envió el comprobante del anticipo${monto} de la reserva${dia}${hora}. Revísalo y confírmalo en la app.` };
