@@ -1114,7 +1114,8 @@ const fetchByDate = async (subcollection, date) => {
         };
       })
       .sort((a, b) => ordenCita(b).localeCompare(ordenCita(a)));
-    const totalServicios = finalizedAppts.length;
+    // Cada servicio cuenta por separado (Corte + Barba = 2), igual que Analítica.
+    const totalServicios = finalizedAppts.reduce((n, a) => n + Math.max(1, getServicesFromCita(a).length), 0);
 
     let comisionTotal = 0;
     let comisionPaid = 0;
@@ -1227,9 +1228,12 @@ const fetchByDate = async (subcollection, date) => {
       return true;
     });
 
+    // Por servicio, no por cita: "Corte + Barba" suma 1 a Corte y 1 a Barba.
     const serviceDistribution = {};
     barbtAppts.forEach(appt => {
-      serviceDistribution[appt.service] = (serviceDistribution[appt.service] || 0) + 1;
+      const lista = getServicesFromCita(appt);
+      const nombres = lista.length ? lista.map((s) => s?.serviceName || appt.service) : [appt.service];
+      nombres.forEach((nombre) => { serviceDistribution[nombre] = (serviceDistribution[nombre] || 0) + 1; });
     });
 
     const pieData = Object.keys(serviceDistribution).map(key => ({
@@ -1247,7 +1251,7 @@ const fetchByDate = async (subcollection, date) => {
       .map(key => ({ name: key, monto: paymentDistribution[key] }))
       .sort((a, b) => b.monto - a.monto);
 
-    const totalServicios = barbtAppts.length;
+    const totalServicios = barbtAppts.reduce((n, a) => n + Math.max(1, getServicesFromCita(a).length), 0);
     const totalGanado = barbtAppts.reduce((sum, item) => sum + Number(item.price || 0), 0);
     const crecimientoPorcentaje = (prevEarnings && prevEarnings > 0)
       ? Math.round(((totalGanado - prevEarnings) / prevEarnings) * 1000) / 10

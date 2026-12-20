@@ -1577,7 +1577,8 @@ const { heroConfig } = useHeroConfig(negocioId);
 
       return {
         ...barb,
-        serviciosCount: barberRangeCompleted.length,
+        // Cada servicio cuenta por separado (Corte + Barba = 2), igual que Analítica.
+        serviciosCount: barberRangeCompleted.reduce((n, r) => n + Math.max(1, getServicesFromCita(r).length), 0),
         productosCount: ventas.length,
         comisionTotal,
         comisionPagada,
