@@ -4,18 +4,21 @@
 // si cambia uno, copiar al otro.
 //
 // Configuración: negocios/{id}/profesionales/{proId}.meta
-//   { enabled, type: 'servicios'|'monto', period: 'mes'|'semana', target, bonus, serviceIds[] }
+//   { enabled, type: 'clientes'|'servicios'|'monto', period: 'mes'|'semana', target, bonus, serviceIds[] }
+//   type 'clientes':  cuenta clientes atendidos: cada cita finalizada suma 1
+//                     (una cita "Corte + Barba" suma 1).
 //   type 'servicios': cuenta cada servicio de las citas finalizadas
 //                     (una cita "Corte + Barba" suma 2).
 //   type 'monto':     suma lo cobrado (Bs) en esas citas.
-//   serviceIds vacío = todos los servicios cuentan.
+//   serviceIds vacío = todos los servicios cuentan. Con 'clientes', una cita
+//   cuenta si tiene al menos uno de esos servicios.
 //
 // Cuentan las citas con status 'completed' del profesional (incluye los
 // servicios registrados de Nexus Control). Canceladas y anuladas no cuentan.
 //
 // Bono ganado: negocios/{id}/bonosMeta/{proId}__{periodKey} (solo backend).
 
-export const META_TYPES = ['servicios', 'monto'];
+export const META_TYPES = ['clientes', 'servicios', 'monto'];
 export const META_PERIODS = ['mes', 'semana'];
 export const TZ_DEFAULT = 'America/La_Paz';
 
@@ -30,11 +33,11 @@ const fromIso = (iso) => new Date(`${iso}T12:00:00Z`);
 /** Configuración limpia, o null si no hay meta activa. */
 export function normalizeMeta(raw) {
   if (!raw || typeof raw !== 'object' || raw.enabled === false) return null;
-  const type = raw.type === 'monto' ? 'monto' : 'servicios';
+  const type = META_TYPES.includes(raw.type) ? raw.type : 'servicios';
   const period = raw.period === 'semana' ? 'semana' : 'mes';
   let target = Number(raw.target);
   if (!Number.isFinite(target) || target <= 0) return null;
-  target = type === 'servicios' ? Math.max(1, Math.round(target)) : round2(target);
+  target = type === 'monto' ? round2(target) : Math.max(1, Math.round(target));
   const bonus = Math.max(0, round2(raw.bonus));
   const serviceIds = Array.isArray(raw.serviceIds)
     ? [...new Set(raw.serviceIds.map(String).filter(Boolean))].slice(0, 200)
@@ -92,10 +95,12 @@ const esDelProfesional = (c, proId) => c.professionalId === proId || c.barberId 
 
 /**
  * Avance de la meta con las citas del periodo.
- * -> { count, amount, value, target, pct, met, remaining }
+ * -> { clients, count, amount, value, target, pct, met, remaining }
+ *    clients: citas (clientes atendidos) · count: servicios · amount: Bs
  */
 export function computeProgress(citas, meta, proId, period) {
   const filtro = meta.serviceIds?.length ? new Set(meta.serviceIds.map(String)) : null;
+  let clients = 0;
   let count = 0;
   let amount = 0;
   for (const c of citas || []) {
@@ -104,6 +109,7 @@ export function computeProgress(citas, meta, proId, period) {
     const todos = serviciosDeCita(c);
     const cuentan = filtro ? todos.filter((s) => filtro.has(String(s.serviceId))) : todos;
     if (cuentan.length === 0) continue;
+    clients += 1;
     count += cuentan.length;
     // Sin filtro: lo cobrado en la cita (con promociones). Con filtro: el precio de esos servicios.
     const precioCita = Number(c.price);
@@ -112,16 +118,17 @@ export function computeProgress(citas, meta, proId, period) {
       : cuentan.reduce((t, s) => t + (Number(s.price) || 0), 0);
   }
   amount = round2(amount);
-  const value = meta.type === 'monto' ? amount : count;
+  const value = meta.type === 'monto' ? amount : meta.type === 'clientes' ? clients : count;
   const met = value >= meta.target;
   const pct = Math.min(100, Math.floor((value / meta.target) * 100));
   const remaining = met ? 0 : round2(meta.target - value);
-  return { count, amount, value, target: meta.target, pct, met, remaining };
+  return { clients, count, amount, value, target: meta.target, pct, met, remaining };
 }
 
-/** "58 servicios" / "Bs 1.200" */
+/** "58 servicios" / "39 clientes" / "Bs 1.200" */
 export function formatMetaValue(meta, n) {
   if (meta?.type === 'monto') return `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
   const v = Number(n || 0);
+  if (meta?.type === 'clientes') return `${v} ${v === 1 ? 'cliente' : 'clientes'}`;
   return `${v} ${v === 1 ? 'servicio' : 'servicios'}`;
 }

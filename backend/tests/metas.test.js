@@ -93,6 +93,12 @@ describe('modelo', () => {
     const m = M.computeProgress(citas, M.normalizeMeta({ type: 'monto', target: 120 }), 'p1', p);
     assert.equal(m.amount, 120); // 70 cobrado (con promo) + 50
     assert.equal(m.met, true);
+    const clientes = M.computeProgress(citas, M.normalizeMeta({ type: 'clientes', target: 2 }), 'p1', p);
+    assert.equal(clientes.value, 2); // "Corte + Barba" cuenta 1
+    assert.equal(clientes.met, true);
+    assert.equal(M.formatMetaValue({ type: 'clientes' }, 2), '2 clientes');
+    const clientesBarba = M.computeProgress(citas, M.normalizeMeta({ type: 'clientes', target: 5, serviceIds: ['barba'] }), 'p1', p);
+    assert.equal(clientesBarba.value, 1);
     const soloCortes = M.computeProgress(citas, M.normalizeMeta({ target: 2, serviceIds: ['corte'] }), 'p1', p);
     assert.equal(soloCortes.count, 2);
     assert.equal(soloCortes.met, true);

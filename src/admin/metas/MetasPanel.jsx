@@ -20,7 +20,7 @@ import { normalizeMeta, formatMetaValue } from '../../shared/metas/metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
 const TODOS = '__todos__';
-const VACIA = { enabled: true, type: 'servicios', period: 'mes', target: '', bonus: '', serviceIds: [] };
+const VACIA = { enabled: true, type: 'clientes', period: 'mes', target: '', bonus: '', serviceIds: [] };
 
 function formDe(meta) {
   const m = normalizeMeta(meta);
@@ -192,7 +192,7 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
     }
   }
 
-  const unidad = form.type === 'monto' ? 'Bs' : 'servicios';
+  const unidad = form.type === 'monto' ? 'Bs' : form.type;
 
   return (
     <Modal
@@ -219,11 +219,11 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
           <p className="-mt-2 text-xs text-nexus-warning-text">Reemplaza las {conMeta} metas actuales.</p>
         )}
 
-        <Field label="Qué se mide">
+        <Field label="Qué se mide" hint={form.type === 'clientes' ? 'Corte + Barba cuenta 1' : form.type === 'servicios' ? 'Corte + Barba cuenta 2' : undefined}>
           <ChoiceChips
             value={form.type}
             onChange={(v) => set('type', v)}
-            options={[{ value: 'servicios', label: 'Servicios' }, { value: 'monto', label: 'Monto (Bs)' }]}
+            options={[{ value: 'clientes', label: 'Clientes' }, { value: 'servicios', label: 'Servicios' }, { value: 'monto', label: 'Monto (Bs)' }]}
           />
         </Field>
 
