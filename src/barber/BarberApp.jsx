@@ -1850,7 +1850,7 @@ const fetchByDate = async (subcollection, date) => {
               <div className="space-y-6 animate-fade-in">
                 {renderUnifiedSelector(false)}
 
-                {metasOn && myMeta?.meta && <MetaProgressCard data={myMeta} />}
+                {metasOn && myMeta?.meta && <MetaProgressCard data={myMeta} services={services} />}
 
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-nexus-surface border border-nexus-border rounded-2xl p-4 relative overflow-hidden">

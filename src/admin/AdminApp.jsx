@@ -4217,7 +4217,7 @@ const { heroConfig } = useHeroConfig(negocioId);
                     key: 'meta',
                     header: 'Meta',
                     wide: true,
-                    render: (barb) => <MetaInline item={teamMetas.byPro.get(barb?.id)} onPay={setBonoAPagar} />,
+                    render: (barb) => <MetaInline item={teamMetas.byPro.get(barb?.id)} onPay={setBonoAPagar} services={services} />,
                   }] : []),
                 ]}
                 actions={(barb) => (

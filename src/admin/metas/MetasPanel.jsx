@@ -16,7 +16,7 @@ import { db } from '../../firebase/config';
 import { Button, Modal, Field, Input, Select, ChoiceChips, Badge } from '../../shared/ui';
 import CommissionPayModal from '../cash/CommissionPayModal';
 import { getTeamMetas, payBono } from '../../shared/metas/metasApi';
-import { normalizeMeta } from '../../shared/metas/metaModel';
+import { normalizeMeta, formatMetaValue } from '../../shared/metas/metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
 const TODOS = '__todos__';
@@ -44,14 +44,25 @@ export function useTeamMetas(enabled) {
   return { data, error, byPro, reload };
 }
 
-/** Barra de la meta dentro de la tarjeta del profesional. */
-export function MetaInline({ item, onPay }) {
+/** "Corte, Barba" si la meta cuenta solo algunos servicios; null si cuentan todos. */
+export function serviciosQueCuentan(meta, services = []) {
+  const ids = meta?.serviceIds || [];
+  if (!ids.length) return null;
+  const nombres = ids.map((id) => services.find((s) => String(s.id) === String(id))?.name).filter(Boolean);
+  return nombres.length ? nombres.join(', ') : `${ids.length} servicios`;
+}
+
+/** Barra de la meta dentro de la tarjeta del profesional: "4 / 250 servicios". */
+export function MetaInline({ item, onPay, services = [] }) {
   if (!item) return <span className="text-xs text-nexus-text-muted">Sin meta</span>;
   const cumplida = item.progress.met;
+  const { meta, progress } = item;
+  const actual = meta.type === 'monto' ? formatMetaValue(meta, progress.value) : progress.value;
+  const solo = serviciosQueCuentan(meta, services);
   return (
     <span className="block min-w-[10rem] space-y-1.5">
       <span className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="truncate text-nexus-text-secondary">{item.progressText}</span>
+        <span className="truncate text-nexus-text-secondary"><span className="nx-num font-semibold text-nexus-text">{actual}</span> / {formatMetaValue(meta, meta.target)}{solo ? ` · solo ${solo}` : ''}</span>
         <span className={`nx-num shrink-0 font-bold ${cumplida ? 'text-nexus-success-text' : 'text-nexus-text-secondary'}`}>
           {cumplida ? '✓' : `${item.progress.pct}%`}
         </span>

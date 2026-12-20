@@ -11,7 +11,7 @@ function textoFalta(period) {
   return period.daysLeft === 1 ? '1 día' : `${period.daysLeft} días`;
 }
 
-export default function MetaProgressCard({ data }) {
+export default function MetaProgressCard({ data, services = [] }) {
   const { meta, period, progress, bonus } = data || {};
   if (!meta || !progress) return null;
   const cumplida = progress.met;
@@ -22,9 +22,14 @@ export default function MetaProgressCard({ data }) {
       <span className="block text-xs font-bold uppercase tracking-wide text-nexus-text-muted">
         Meta · {period?.label}
       </span>
+      {meta.serviceIds?.length > 0 && (
+        <span className="block truncate text-xs text-nexus-text-muted">
+          Solo {meta.serviceIds.map((id) => services.find((s) => String(s.id) === String(id))?.name).filter(Boolean).join(', ') || 'algunos servicios'}
+        </span>
+      )}
       <span className="mt-1 block text-lg font-bold text-nexus-text">
         <span className="nx-num">{meta.type === 'monto' ? bs(progress.value) : progress.value}</span>
-        {' de '}
+        <span className="text-nexus-text-muted"> / </span>
         <span className="nx-num">{formatMetaValue(meta, meta.target)}</span>
       </span>
 
