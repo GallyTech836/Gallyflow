@@ -3,6 +3,7 @@
  *
  * columns: [{ key, header, render?(row), align?: 'left'|'right'|'center',
  *             primary?: true  // título de la tarjeta en celular
+ *             wide?: true     // en celular ocupa todo el ancho de la tarjeta (sin cortar)
  *             className? }]
  * actions?(row): botones de la fila (se muestran en ambas vistas).
  * onRowClick?(row): fila/tarjeta clickeable.
@@ -85,9 +86,9 @@ export default function ResponsiveTable({
             {others.length > 0 && (
               <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-2 text-sm">
                 {others.map((c) => (
-                  <div key={c.key} className="min-w-0">
+                  <div key={c.key} className={`min-w-0 ${c.wide ? 'col-span-2' : ''}`}>
                     <dt className="text-xs text-nexus-text-muted">{c.header}</dt>
-                    <dd className="truncate text-nexus-text">{cell(c, row) ?? '—'}</dd>
+                    <dd className={`${c.wide ? '' : 'truncate'} text-nexus-text`}>{cell(c, row) ?? '—'}</dd>
                   </div>
                 ))}
               </dl>

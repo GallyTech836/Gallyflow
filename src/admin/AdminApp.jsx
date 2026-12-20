@@ -10,7 +10,7 @@ import { paymentStampFields } from '../shared/appointments/paymentStamp';
 import { isInClosedCash, closedCashPatch, CLOSED_CASH_DELETE_MESSAGE } from '../shared/cash/cashLock';
 import CashCard from './cash/CashCard';
 import CommissionPayModal from './cash/CommissionPayModal';
-import MetasPanel from './metas/MetasPanel';
+import MetasPanel, { useTeamMetas, MetaInline } from './metas/MetasPanel';
 import CommissionDetail from './cash/CommissionDetail';
 import { payCommission } from './cash/cashApi';
 import { useBusinessSettings } from '../shared/businessSettings/useBusinessSettings';
@@ -1516,6 +1516,10 @@ const { heroConfig } = useHeroConfig(negocioId);
   // Comisiones de productos (ventas con «Vendido por») e insumos entregados que
   // se descuentan al pagar. Solo se leen en la pestaña Comisiones.
   const productCommissionsOn = activeTab === 'commissions' && hasFeature(planFeatures, 'inventario');
+  // Metas y bonos (capacidad metasBonos): avance del equipo, se pide al abrir Comisiones.
+  const metasOn = hasFeature(planFeatures, 'metasBonos');
+  const teamMetas = useTeamMetas(activeTab === 'commissions' && metasOn);
+  const [bonoAPagar, setBonoAPagar] = useState(null);
   const chargeSuppliesOn = productCommissionsOn && !!businessSettings?.chargeSupplyDeliveries;
   const periodSales = useSalesRange(negocioId, periodStart, periodEnd, productCommissionsOn);
   const { deliveries: supplyDeliveries } = useDeliveries(negocioId, chargeSuppliesOn);
@@ -4155,8 +4159,11 @@ const { heroConfig } = useHeroConfig(negocioId);
           {activeTab === 'commissions' && (
             <div className="space-y-4">
               {/* Metas y bonos (capacidad metasBonos, se activa por plan en Super Admin). */}
-              {hasFeature(planFeatures, 'metasBonos') && (
+              {metasOn && (
                 <MetasPanel
+                  team={teamMetas}
+                  pagando={bonoAPagar}
+                  setPagando={setBonoAPagar}
                   negocioId={negocioId}
                   professionals={barbers}
                   services={services}
@@ -4205,6 +4212,13 @@ const { heroConfig } = useHeroConfig(negocioId);
                       </span>
                     ),
                   },
+                  // Metas y bonos: la barra va en la tarjeta de cada profesional.
+                  ...(metasOn ? [{
+                    key: 'meta',
+                    header: 'Meta',
+                    wide: true,
+                    render: (barb) => <MetaInline item={teamMetas.byPro.get(barb?.id)} onPay={setBonoAPagar} />,
+                  }] : []),
                 ]}
                 actions={(barb) => (
                   <>

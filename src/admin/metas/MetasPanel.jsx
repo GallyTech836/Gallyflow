@@ -1,7 +1,8 @@
 // MetasPanel.jsx — Metas y bonos en la pestaña Comisiones del Admin
 // (capacidad `metasBonos`).
 //
-//  - Avance de cada profesional con meta y bonos ganados por pagar.
+//  - La barra de cada profesional va en su tarjeta de Comisiones (MetaInline);
+//    arriba queda un panel corto con «Configurar» y bonos de periodos anteriores.
 //  - «Configurar metas»: meta por profesional o para todo el equipo. Se guarda
 //    en profesionales/{id}.meta (el profesional la ve en su app).
 //  - «Pagar bono»: lo registra el backend (en efectivo sale de la caja).
@@ -13,7 +14,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { doc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { Button, Modal, Field, Input, Select, ChoiceChips, Badge } from '../../shared/ui';
-import Avatar from '../../shared/avatar/Avatar';
 import CommissionPayModal from '../cash/CommissionPayModal';
 import { getTeamMetas, payBono } from '../../shared/metas/metasApi';
 import { normalizeMeta } from '../../shared/metas/metaModel';
@@ -27,88 +27,83 @@ function formDe(meta) {
   return m ? { ...m, target: String(m.target), bonus: String(m.bonus || '') } : { ...VACIA };
 }
 
-export default function MetasPanel({ negocioId, professionals = [], services = [], branches = [], paymentMethods = [], onToast }) {
+/**
+ * Avance del equipo (GET /metas/equipo). Lo usa AdminApp para mostrar la
+ * barra de cada profesional en su tarjeta de Comisiones y el panel de arriba.
+ * -> { data, error, byPro: Map(proId -> item), reload(fresh) }
+ */
+export function useTeamMetas(enabled) {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
-  const [configOpen, setConfigOpen] = useState(false);
-  const [pagando, setPagando] = useState(null); // bono
-
-  const activos = useMemo(() => professionals.filter((p) => p && p.active !== false), [professionals]);
-
-  const cargar = useCallback(async (fresh = false) => {
+  const reload = useCallback(async (fresh = false) => {
     const r = await getTeamMetas(fresh);
     if (r.ok) { setData(r.data); setError(''); } else setError(r.error);
   }, []);
-  useEffect(() => { cargar(); }, [cargar]);
+  useEffect(() => { if (enabled) reload(); }, [enabled, reload]);
+  const byPro = useMemo(() => new Map((data?.items || []).map((it) => [it.professionalId, it])), [data]);
+  return { data, error, byPro, reload };
+}
+
+/** Barra de la meta dentro de la tarjeta del profesional. */
+export function MetaInline({ item, onPay }) {
+  if (!item) return <span className="text-xs text-nexus-text-muted">Sin meta</span>;
+  const cumplida = item.progress.met;
+  return (
+    <span className="block min-w-[10rem] space-y-1.5">
+      <span className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="truncate text-nexus-text-secondary">{item.progressText}</span>
+        <span className={`nx-num shrink-0 font-bold ${cumplida ? 'text-nexus-success-text' : 'text-nexus-text-secondary'}`}>
+          {cumplida ? '✓' : `${item.progress.pct}%`}
+        </span>
+      </span>
+      <span className="block h-2 overflow-hidden rounded-full bg-nexus-primary-soft">
+        <span className={`block h-full rounded-full ${cumplida ? 'bg-nexus-success' : 'bg-nexus-primary'}`} style={{ width: `${item.progress.pct}%` }} />
+      </span>
+      {cumplida && item.bonus && !item.bonus.paid && (
+        <Button size="sm" fullWidth onClick={() => onPay?.({ ...item.bonus, branch: item.branch })}>Pagar bono {bs(item.bonus.amount)}</Button>
+      )}
+      {cumplida && item.bonus?.paid && <Badge tone="success">Bono pagado</Badge>}
+    </span>
+  );
+}
+
+/**
+ * Panel corto de arriba: título, total por pagar, «Configurar» y bonos de
+ * periodos anteriores. La barra de cada profesional va en su tarjeta (MetaInline).
+ * `pagando` / `setPagando`: bono que se está pagando (lo abre también MetaInline).
+ */
+export default function MetasPanel({ negocioId, team, professionals = [], services = [], branches = [], paymentMethods = [], onToast, pagando, setPagando }) {
+  const [configOpen, setConfigOpen] = useState(false);
+  const activos = useMemo(() => professionals.filter((p) => p && p.active !== false), [professionals]);
+  const { data, error, reload } = team;
 
   const items = data?.items || [];
   const idsActuales = new Set(items.map((i) => i.bonus?.id).filter(Boolean));
   const anteriores = (data?.pendingBonuses || []).filter((b) => !idsActuales.has(b.id));
 
   return (
-    <div className="rounded-2xl border border-nexus-border bg-nexus-surface p-4 sm:p-5">
-      <div className="flex flex-wrap items-start justify-between gap-3">
+    <div className="rounded-2xl border border-nexus-border bg-nexus-surface px-4 py-3">
+      <div className="flex items-center justify-between gap-3">
         <div className="min-w-0">
-          <h3 className="text-base font-bold text-nexus-text">Metas y bonos</h3>
-          {data?.pendingBonusesTotal > 0 && <p className="text-sm text-nexus-text-secondary">Por pagar: {bs(data.pendingBonusesTotal)}</p>}
+          <span className="block text-sm font-bold text-nexus-text">Metas y bonos</span>
+          <span className="block truncate text-xs text-nexus-text-muted">
+            {error || (!data ? 'Cargando…' : items.length === 0 ? 'Sin metas todavía' : data.pendingBonusesTotal > 0 ? `Por pagar: ${bs(data.pendingBonusesTotal)}` : `${items.length} con meta`)}
+          </span>
         </div>
         <Button size="sm" variant="secondary" onClick={() => setConfigOpen(true)}>Configurar</Button>
       </div>
 
-      {error && <p className="mt-3 text-sm text-nexus-error-text">{error}</p>}
-      {!data && !error && <p className="mt-3 text-sm text-nexus-text-muted">Cargando…</p>}
-
-      {data && items.length === 0 && (
-        <p className="mt-3 text-sm text-nexus-text-muted">Sin metas todavía.</p>
-      )}
-
-      {items.length > 0 && (
-        <ul className="mt-3 divide-y divide-nexus-border">
-          {items.map((it) => {
-            const pro = activos.find((p) => p.id === it.professionalId);
-            const cumplida = it.progress.met;
-            return (
-              <li key={it.professionalId} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3">
-                <span className="flex min-w-0 flex-1 basis-40 items-center gap-2.5">
-                  <Avatar src={pro?.avatar} name={it.name} className="h-9 w-9 shrink-0 rounded-full border border-nexus-border object-cover" textClassName="text-xs" />
-                  <span className="min-w-0">
-                    <span className="block truncate font-semibold text-nexus-text">{it.name}</span>
-                    <span className="block truncate text-xs text-nexus-text-muted">{it.progressText} · {it.period.label}</span>
-                  </span>
-                </span>
-                <span className="order-3 basis-full sm:order-none sm:flex-1 sm:basis-48">
-                  <span className="block h-2.5 overflow-hidden rounded-full bg-nexus-primary-soft">
-                    <span className={`block h-full rounded-full ${cumplida ? 'bg-nexus-success' : 'bg-nexus-primary'}`} style={{ width: `${it.progress.pct}%` }} />
-                  </span>
-                </span>
-                <span className="flex shrink-0 items-center justify-end gap-2 sm:w-40">
-                  {cumplida && it.bonus && !it.bonus.paid && (
-                    <Button size="sm" onClick={() => setPagando({ ...it.bonus, branch: it.branch })}>Pagar {bs(it.bonus.amount)}</Button>
-                  )}
-                  {cumplida && it.bonus?.paid && <Badge tone="success">Bono pagado</Badge>}
-                  {cumplida && !it.bonus && <Badge tone="success">Cumplida</Badge>}
-                  {!cumplida && <span className="nx-num text-sm font-bold text-nexus-text-secondary">{it.progress.pct}%</span>}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
       {anteriores.length > 0 && (
-        <div className="mt-4 border-t border-nexus-border pt-3">
-          <p className="text-xs font-bold uppercase tracking-wide text-nexus-text-muted">Bonos pendientes</p>
-          <ul className="mt-2 space-y-2">
-            {anteriores.map((b) => (
-              <li key={b.id} className="flex items-center justify-between gap-3 text-sm">
-                <span className="min-w-0 truncate text-nexus-text">{b.professionalName} · meta {b.periodLabel}</span>
-                <Button size="sm" onClick={() => setPagando({ ...b, branch: activos.find((p) => p.id === b.professionalId)?.branch || '' })}>
-                  Pagar {bs(b.amount)}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </div>
+        <ul className="mt-3 space-y-2 border-t border-nexus-border pt-3">
+          {anteriores.map((b) => (
+            <li key={b.id} className="flex items-center justify-between gap-3 text-sm">
+              <span className="min-w-0 truncate text-nexus-text">{b.professionalName} · {b.periodLabel}</span>
+              <Button size="sm" onClick={() => setPagando({ ...b, branch: activos.find((p) => p.id === b.professionalId)?.branch || '' })}>
+                Pagar {bs(b.amount)}
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
 
       {configOpen && (
@@ -120,9 +115,9 @@ export default function MetasPanel({ negocioId, professionals = [], services = [
             const batch = writeBatch(db);
             ids.forEach((id) => batch.update(doc(db, 'negocios', negocioId, 'profesionales', id), { meta }));
             await batch.commit();
-            onToast?.(meta.enabled ? 'Meta guardada' : 'Meta desactivada');
+            onToast?.(meta.enabled ? 'Meta guardada' : 'Meta quitada');
             setConfigOpen(false);
-            cargar(true);
+            reload(true);
           }}
         />
       )}
@@ -136,7 +131,7 @@ export default function MetasPanel({ negocioId, professionals = [], services = [
           periodLabel={`Meta ${pagando.periodLabel}`}
           paymentMethods={paymentMethods}
           onPay={(method) => payBono({ bonoId: pagando.id, method, branchId: branches.find((b) => b?.name === pagando.branch)?.id || null })}
-          onClose={() => { setPagando(null); cargar(true); }}
+          onClose={() => { setPagando(null); reload(true); }}
         />
       )}
     </div>
