@@ -1926,12 +1926,12 @@ const fetchByDate = async (subcollection, date) => {
 
                 {bonosACobrar.length > 0 && (
                   <div className="space-y-2.5">
-                    <h3 className="text-base font-bold text-nexus-text">Bonos por metas</h3>
+                    <h3 className="text-base font-bold text-nexus-text">Bonos</h3>
                     {bonosACobrar.map((b) => (
                       <div key={b.id} className="bg-nexus-success-bg border border-nexus-success/40 rounded-2xl p-4 flex items-center justify-between gap-4">
                         <div className="min-w-0">
                           <span className="block font-bold text-nexus-text text-xs truncate">Bono meta {b.periodLabel}</span>
-                          <span className="block text-xs text-nexus-success-text mt-1">Meta cumplida · {fechaCorta(b.reachedDate)}</span>
+                          <span className="block text-xs text-nexus-success-text mt-1">{fechaCorta(b.reachedDate)}</span>
                         </div>
                         <div className="text-right shrink-0">
                           <span className="block text-sm font-bold text-nexus-text">Bs {b.amount}</span>

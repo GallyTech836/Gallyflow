@@ -16,7 +16,7 @@ import { Button, Modal, Field, Input, Select, ChoiceChips, Badge } from '../../s
 import Avatar from '../../shared/avatar/Avatar';
 import CommissionPayModal from '../cash/CommissionPayModal';
 import { getTeamMetas, payBono } from '../../shared/metas/metasApi';
-import { normalizeMeta, formatMetaValue } from '../../shared/metas/metaModel';
+import { normalizeMeta } from '../../shared/metas/metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
 const TODOS = '__todos__';
@@ -50,18 +50,16 @@ export default function MetasPanel({ negocioId, professionals = [], services = [
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h3 className="text-base font-bold text-nexus-text">Metas y bonos</h3>
-          <p className="text-sm text-nexus-text-secondary">
-            {data?.pendingBonusesTotal > 0 ? `Bonos por pagar: ${bs(data.pendingBonusesTotal)}` : 'Avance del periodo de cada profesional.'}
-          </p>
+          {data?.pendingBonusesTotal > 0 && <p className="text-sm text-nexus-text-secondary">Por pagar: {bs(data.pendingBonusesTotal)}</p>}
         </div>
-        <Button size="sm" variant="secondary" onClick={() => setConfigOpen(true)}>Configurar metas</Button>
+        <Button size="sm" variant="secondary" onClick={() => setConfigOpen(true)}>Configurar</Button>
       </div>
 
       {error && <p className="mt-3 text-sm text-nexus-error-text">{error}</p>}
       {!data && !error && <p className="mt-3 text-sm text-nexus-text-muted">Cargando…</p>}
 
       {data && items.length === 0 && (
-        <p className="mt-3 text-sm text-nexus-text-muted">Ningún profesional tiene meta todavía. Toca «Configurar metas» para crear una.</p>
+        <p className="mt-3 text-sm text-nexus-text-muted">Sin metas todavía.</p>
       )}
 
       {items.length > 0 && (
@@ -99,7 +97,7 @@ export default function MetasPanel({ negocioId, professionals = [], services = [
 
       {anteriores.length > 0 && (
         <div className="mt-4 border-t border-nexus-border pt-3">
-          <p className="text-xs font-bold uppercase tracking-wide text-nexus-text-muted">Bonos de periodos anteriores</p>
+          <p className="text-xs font-bold uppercase tracking-wide text-nexus-text-muted">Bonos pendientes</p>
           <ul className="mt-2 space-y-2">
             {anteriores.map((b) => (
               <li key={b.id} className="flex items-center justify-between gap-3 text-sm">
@@ -176,8 +174,8 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
       meta = { enabled: false };
     } else {
       meta = normalizeMeta({ ...form, serviceIds: algunos ? form.serviceIds : [] });
-      if (!meta) return setError(form.type === 'monto' ? 'Escribe la meta en Bs.' : 'Escribe cuántos servicios son la meta.');
-      if (algunos && meta.serviceIds.length === 0) return setError('Elige al menos un servicio, o deja «Todos».');
+      if (!meta) return setError(form.type === 'monto' ? 'Escribe la meta en Bs.' : 'Escribe la meta.');
+      if (algunos && meta.serviceIds.length === 0) return setError('Elige al menos un servicio.');
     }
     setBusy(true);
     try {
@@ -189,14 +187,12 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
   }
 
   const unidad = form.type === 'monto' ? 'Bs' : 'servicios';
-  const vista = normalizeMeta({ ...form, serviceIds: [] });
 
   return (
     <Modal
       open
       onClose={onClose}
       title="Meta y bono"
-      description="El profesional ve su avance en la app y el bono se suma a lo que cobra."
       size="md"
       footer={(
         <>
@@ -214,14 +210,14 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
           </Select>
         </Field>
         {quien === TODOS && conMeta > 0 && (
-          <p className="-mt-2 text-xs text-nexus-warning-text">Reemplaza la meta de los {conMeta} que ya tienen una.</p>
+          <p className="-mt-2 text-xs text-nexus-warning-text">Reemplaza las {conMeta} metas actuales.</p>
         )}
 
         <Field label="Qué se mide">
           <ChoiceChips
             value={form.type}
             onChange={(v) => set('type', v)}
-            options={[{ value: 'servicios', label: 'Cantidad de servicios' }, { value: 'monto', label: 'Monto vendido (Bs)' }]}
+            options={[{ value: 'servicios', label: 'Servicios' }, { value: 'monto', label: 'Monto (Bs)' }]}
           />
         </Field>
 
@@ -238,7 +234,7 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
           </Field>
         </div>
 
-        <Field label="Servicios que cuentan">
+        <Field label="Cuentan">
           <ChoiceChips value={algunos ? 'algunos' : 'todos'} onChange={(v) => setAlgunos(v === 'algunos')} options={[{ value: 'todos', label: 'Todos' }, { value: 'algunos', label: 'Solo algunos' }]} />
         </Field>
         {algunos && (
@@ -260,13 +256,6 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
               );
             })}
           </div>
-        )}
-
-        {vista && (
-          <p className="rounded-xl bg-nexus-primary-soft px-3 py-2.5 text-sm text-nexus-text-secondary">
-            {form.period === 'mes' ? 'Cada mes' : 'Cada semana'}, al llegar a <b className="text-nexus-text">{formatMetaValue(vista, vista.target)}</b>
-            {vista.bonus > 0 ? <> gana un bono de <b className="text-nexus-text">{bs(vista.bonus)}</b>.</> : ' se marca como cumplida (sin bono).'}
-          </p>
         )}
 
         {error && <p className="text-sm text-nexus-error-text">{error}</p>}

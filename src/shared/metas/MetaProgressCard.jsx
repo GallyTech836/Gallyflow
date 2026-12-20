@@ -7,8 +7,8 @@ const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFraction
 
 function textoFalta(period) {
   if (!period) return '';
-  if (period.daysLeft === 0) return 'hoy es el último día';
-  return period.daysLeft === 1 ? 'queda 1 día' : `quedan ${period.daysLeft} días`;
+  if (period.daysLeft === 0) return 'último día';
+  return period.daysLeft === 1 ? '1 día' : `${period.daysLeft} días`;
 }
 
 export default function MetaProgressCard({ data }) {
@@ -20,7 +20,7 @@ export default function MetaProgressCard({ data }) {
   return (
     <div className={`rounded-2xl border p-4 ${cumplida ? 'border-nexus-success/40 bg-nexus-success-bg' : 'border-nexus-border bg-nexus-surface'}`}>
       <span className="block text-xs font-bold uppercase tracking-wide text-nexus-text-muted">
-        Meta de {period?.label}
+        Meta · {period?.label}
       </span>
       <span className="mt-1 block text-lg font-bold text-nexus-text">
         <span className="nx-num">{meta.type === 'monto' ? bs(progress.value) : progress.value}</span>
@@ -40,9 +40,9 @@ export default function MetaProgressCard({ data }) {
       </div>
 
       <p className={`mt-2 text-xs ${cumplida ? 'text-nexus-success-text' : 'text-nexus-text-secondary'}`}>
-        {!cumplida && `Te faltan ${formatMetaValue(meta, progress.remaining)} · ${textoFalta(period)}`}
-        {cumplida && meta.bonus > 0 && (pagado ? '¡Llegaste! El bono ya se cobró.' : '¡Llegaste! El bono ya está en lo que tienes por cobrar.')}
-        {cumplida && !(meta.bonus > 0) && '¡Llegaste a tu meta!'}
+        {!cumplida && `Faltan ${formatMetaValue(meta, progress.remaining)} · ${textoFalta(period)}`}
+        {cumplida && meta.bonus > 0 && (pagado ? 'Bono cobrado' : 'Bono por cobrar')}
+        {cumplida && !(meta.bonus > 0) && 'Meta cumplida'}
       </p>
     </div>
   );
