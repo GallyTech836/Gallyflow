@@ -1,7 +1,7 @@
 // MetaProgressCard.jsx — Tarjeta de la meta del periodo (app del profesional).
 // Recibe la respuesta de GET /staff/meta ({ meta, period, progress, bonus }).
 
-import { formatMetaValue } from './metaModel';
+import { formatMetaValue, fechaCortaMeta } from './metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
 
@@ -20,7 +20,7 @@ export default function MetaProgressCard({ data, services = [] }) {
   return (
     <div className={`rounded-2xl border p-4 ${cumplida ? 'border-nexus-success/40 bg-nexus-success-bg' : 'border-nexus-border bg-nexus-surface'}`}>
       <span className="block text-xs font-bold uppercase tracking-wide text-nexus-text-muted">
-        Meta · {period?.label}
+        Meta · {period?.label}{meta.untilDate ? ` · hasta ${fechaCortaMeta(meta.untilDate)}` : ''}
       </span>
       {meta.serviceIds?.length > 0 && (
         <span className="block truncate text-xs text-nexus-text-muted">

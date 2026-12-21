@@ -12,6 +12,9 @@
 //   type 'monto':     suma lo cobrado (Bs) en esas citas.
 //   serviceIds vacío = todos los servicios cuentan. Con 'clientes', una cita
 //   cuenta si tiene al menos uno de esos servicios.
+//   durationPeriods: cuántos meses/semanas dura (null = siempre).
+//   untilDate: último día en que vale (YYYY-MM-DD); después la meta deja de
+//              contar sola. Los bonos ganados y sin cobrar se siguen pudiendo cobrar.
 //
 // Cuentan las citas con status 'completed' del profesional (incluye los
 // servicios registrados de Nexus Control). Canceladas y anuladas no cuentan.
@@ -42,7 +45,35 @@ export function normalizeMeta(raw) {
   const serviceIds = Array.isArray(raw.serviceIds)
     ? [...new Set(raw.serviceIds.map(String).filter(Boolean))].slice(0, 200)
     : [];
-  return { enabled: true, type, period, target, bonus, serviceIds };
+  const n = Math.round(Number(raw.durationPeriods));
+  const durationPeriods = Number.isFinite(n) && n >= 1 && n <= 24 ? n : null;
+  const untilDate = durationPeriods && /^\d{4}-\d{2}-\d{2}$/.test(String(raw.untilDate || '')) ? String(raw.untilDate) : null;
+  return { enabled: true, type, period, target, bonus, serviceIds, durationPeriods, untilDate };
+}
+
+/** Último día de una meta que dura `n` periodos contando el actual. */
+export function untilFor(period, n, fechaIso) {
+  const actual = periodFor(period, fechaIso);
+  if (period === 'semana') {
+    const d = fromIso(actual.end);
+    d.setUTCDate(d.getUTCDate() + 7 * (n - 1));
+    return isoUTC(d);
+  }
+  const d = fromIso(actual.start);
+  d.setUTCMonth(d.getUTCMonth() + (n - 1));
+  return periodFor('mes', isoUTC(d)).end;
+}
+
+/** ¿La meta sigue vigente ese día? (sin fecha de fin = siempre) */
+export function metaVigente(meta, fechaIso) {
+  return !!meta && (!meta.untilDate || fechaIso <= meta.untilDate);
+}
+
+/** "31 ene" */
+export function fechaCortaMeta(iso) {
+  if (!iso) return '';
+  const d = fromIso(iso);
+  return `${d.getUTCDate()} ${MESES_CORTOS[d.getUTCMonth()]}`;
 }
 
 /** Fecha de hoy (YYYY-MM-DD) en la zona horaria del negocio. */
@@ -137,7 +168,9 @@ export function describeMeta(meta, period, serviceNames = []) {
   const cuanto = meta.type === 'monto' ? bs(meta.target) : formatMetaValue(meta, meta.target);
   const de = solo ? (meta.type === 'clientes' ? ` con ${solo}` : meta.type === 'servicios' ? ` de ${solo}` : ` en ${solo}`) : '';
   const verbo = { clientes: ['Atiende', 'atender'], servicios: ['Realiza', 'realizar'], monto: ['Factura', 'facturar'] }[meta.type];
-  const cuando = meta.period === 'semana' ? 'esta semana' : 'este mes';
+  const cuando = meta.durationPeriods > 1 && meta.untilDate
+    ? `${meta.period === 'semana' ? 'cada semana' : 'cada mes'} hasta el ${fechaCortaMeta(meta.untilDate)}`
+    : meta.period === 'semana' ? 'esta semana' : 'este mes';
   const objetivo = `${cuanto}${de}`;
   const titulo = meta.period === 'semana' ? `🎯 Nueva meta para la ${period.label}` : `🎯 Nueva meta de ${period.label}`;
   const nueva = meta.bonus > 0

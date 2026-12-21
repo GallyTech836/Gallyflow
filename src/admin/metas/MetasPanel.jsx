@@ -13,18 +13,32 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { doc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase/config';
-import { Button, Modal, Field, Input, Select, ChoiceChips, Badge } from '../../shared/ui';
+import { Trash2 } from 'lucide-react';
+import { Button, Modal, Field, Input, Select, ChoiceChips, Badge, IconButton, useConfirm } from '../../shared/ui';
 import CommissionPayModal from '../cash/CommissionPayModal';
 import { getTeamMetas, payBono, avisarMetas } from '../../shared/metas/metasApi';
-import { normalizeMeta, formatMetaValue } from '../../shared/metas/metaModel';
+import { normalizeMeta, formatMetaValue, untilFor, todayIn, fechaCortaMeta } from '../../shared/metas/metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
 const TODOS = '__todos__';
-const VACIA = { enabled: true, type: 'clientes', period: 'mes', target: '', bonus: '', serviceIds: [] };
+const VACIA = { enabled: true, type: 'clientes', period: 'mes', target: '', bonus: '', serviceIds: [], durationPeriods: null };
 
 function formDe(meta) {
   const m = normalizeMeta(meta);
   return m ? { ...m, target: String(m.target), bonus: String(m.bonus || '') } : { ...VACIA };
+}
+
+/**
+ * Fecha de fin para un profesional. Si ya tenía la misma duración vigente, se
+ * conserva su fecha (guardar de nuevo no la alarga); si no, se cuenta desde hoy.
+ */
+function untilPara(base, anterior, hoy) {
+  if (!base.durationPeriods) return null;
+  const prev = normalizeMeta(anterior);
+  if (prev && prev.period === base.period && prev.durationPeriods === base.durationPeriods && prev.untilDate && prev.untilDate >= hoy) {
+    return prev.untilDate;
+  }
+  return untilFor(base.period, base.durationPeriods, hoy);
 }
 
 /**
@@ -62,7 +76,7 @@ export function MetaInline({ item, onPay, services = [] }) {
   return (
     <span className="block min-w-[10rem] space-y-1.5">
       <span className="flex items-baseline justify-between gap-2 text-xs">
-        <span className="truncate text-nexus-text-secondary"><span className="nx-num font-semibold text-nexus-text">{actual}</span> / {formatMetaValue(meta, meta.target)}{solo ? ` · solo ${solo}` : ''}</span>
+        <span className="truncate text-nexus-text-secondary"><span className="nx-num font-semibold text-nexus-text">{actual}</span> / {formatMetaValue(meta, meta.target)}{solo ? ` · solo ${solo}` : ''}{meta.untilDate ? ` · hasta ${fechaCortaMeta(meta.untilDate)}` : ''}</span>
         <span className={`nx-num shrink-0 font-bold ${cumplida ? 'text-nexus-success-text' : 'text-nexus-text-secondary'}`}>
           {cumplida ? '✓' : `${item.progress.pct}%`}
         </span>
@@ -122,19 +136,21 @@ export default function MetasPanel({ negocioId, team, professionals = [], servic
           professionals={activos}
           services={services}
           onClose={() => setConfigOpen(false)}
-          onSave={async (ids, meta) => {
+          onSave={async (ids, metaFor) => {
+            const porId = new Map(ids.map((id) => [id, metaFor(id)]));
             // Aviso a cada profesional: meta nueva, o cambiada (solo si cambió algo).
-            const nueva = normalizeMeta(meta);
-            const changes = nueva ? ids.map((id) => {
+            const changes = ids.map((id) => {
+              const nueva = normalizeMeta(porId.get(id));
+              if (!nueva) return null;
               const antes = normalizeMeta(activos.find((p) => p.id === id)?.meta);
               if (!antes) return { professionalId: id, kind: 'nueva' };
               return JSON.stringify(antes) === JSON.stringify(nueva) ? null : { professionalId: id, kind: 'cambio' };
-            }).filter(Boolean) : [];
+            }).filter(Boolean);
             const batch = writeBatch(db);
-            ids.forEach((id) => batch.update(doc(db, 'negocios', negocioId, 'profesionales', id), { meta }));
+            ids.forEach((id) => batch.update(doc(db, 'negocios', negocioId, 'profesionales', id), { meta: porId.get(id) }));
             await batch.commit();
             if (changes.length) avisarMetas(changes);
-            onToast?.(meta.enabled ? 'Meta guardada' : 'Meta quitada');
+            onToast?.(porId.get(ids[0])?.enabled ? 'Meta guardada' : 'Meta borrada');
             setConfigOpen(false);
             reload(true);
           }}
@@ -164,6 +180,8 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
   const [algunos, setAlgunos] = useState(() => (formDe(inicial).serviceIds || []).length > 0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirm, confirmDialog] = useConfirm();
+  const hoy = todayIn();
   const set = (k, v) => setForm((f) => ({ ...f, [k]: v }));
 
   const cambiarQuien = (id) => {
@@ -176,24 +194,39 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
   };
 
   const conMeta = professionals.filter((p) => normalizeMeta(p.meta)).length;
-  const yaTiene = quien !== TODOS && normalizeMeta(professionals.find((p) => p.id === quien)?.meta);
+  const elegido = quien === TODOS ? null : professionals.find((p) => p.id === quien);
+  const yaTiene = !!normalizeMeta(elegido?.meta);
+  const puedeBorrar = quien === TODOS ? conMeta > 0 : yaTiene;
+  const metaDe = (id) => professionals.find((p) => p.id === id)?.meta;
 
-  async function guardar(activar = true) {
+  async function guardar() {
     if (busy) return;
     setError('');
     const ids = quien === TODOS ? professionals.map((p) => p.id) : [quien];
     if (!ids.length) return setError('No hay profesionales activos.');
-    let meta;
-    if (!activar) {
-      meta = { enabled: false };
-    } else {
-      meta = normalizeMeta({ ...form, serviceIds: algunos ? form.serviceIds : [] });
-      if (!meta) return setError(form.type === 'monto' ? 'Escribe la meta en Bs.' : 'Escribe la meta.');
-      if (algunos && meta.serviceIds.length === 0) return setError('Elige al menos un servicio.');
-    }
+    const base = normalizeMeta({ ...form, serviceIds: algunos ? form.serviceIds : [] });
+    if (!base) return setError(form.type === 'monto' ? 'Escribe la meta en Bs.' : 'Escribe la meta.');
+    if (algunos && base.serviceIds.length === 0) return setError('Elige al menos un servicio.');
+    await enviar(ids, (id) => ({ ...base, untilDate: untilPara(base, metaDe(id), hoy) }));
+  }
+
+  async function borrar() {
+    if (busy) return;
+    const ids = quien === TODOS ? professionals.filter((p) => normalizeMeta(p.meta)).map((p) => p.id) : [quien];
+    const ok = await confirm({
+      title: '¿Borrar esta meta?',
+      subject: quien === TODOS ? `${ids.length} ${ids.length === 1 ? 'meta' : 'metas'} del equipo` : elegido?.name,
+      message: 'Los bonos ya ganados se mantienen.',
+      confirmLabel: 'Borrar',
+      irreversible: false,
+    });
+    if (ok) await enviar(ids, () => ({ enabled: false }));
+  }
+
+  async function enviar(ids, metaFor) {
     setBusy(true);
     try {
-      await onSave(ids, meta);
+      await onSave(ids, metaFor);
     } catch (err) {
       setError(`No se pudo guardar: ${err.message}`);
       setBusy(false);
@@ -201,6 +234,11 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
   }
 
   const unidad = form.type === 'monto' ? 'Bs' : form.type;
+  const plural = (n) => (form.period === 'semana' ? (n === 1 ? 'semana' : 'semanas') : (n === 1 ? 'mes' : 'meses'));
+  const duraciones = [...new Set([1, 2, 3, ...(form.durationPeriods ? [form.durationPeriods] : [])])].sort((a, b) => a - b);
+  const finVista = form.durationPeriods
+    ? untilPara({ period: form.period, durationPeriods: form.durationPeriods }, elegido?.meta, hoy)
+    : null;
 
   return (
     <Modal
@@ -209,13 +247,16 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
       title="Meta y bono"
       size="md"
       footer={(
-        <>
-          {yaTiene && <Button variant="secondary" onClick={() => guardar(false)} disabled={busy}>Quitar meta</Button>}
-          <Button variant="secondary" onClick={onClose}>Cancelar</Button>
-          <Button onClick={() => guardar(true)} disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</Button>
-        </>
+        <div className="flex w-full items-center gap-2">
+          {puedeBorrar && <IconButton icon={Trash2} label="Borrar meta" tone="danger" onClick={borrar} disabled={busy} />}
+          <div className="ml-auto flex gap-2">
+            <Button variant="secondary" onClick={onClose}>Cancelar</Button>
+            <Button onClick={guardar} disabled={busy}>{busy ? 'Guardando…' : 'Guardar'}</Button>
+          </div>
+        </div>
       )}
     >
+      {confirmDialog}
       <div className="space-y-4">
         <Field label="Para quién">
           <Select value={quien} onChange={(e) => cambiarQuien(e.target.value)}>
@@ -237,6 +278,14 @@ function MetaConfigModal({ professionals, services, onClose, onSave }) {
 
         <Field label="Periodo">
           <ChoiceChips value={form.period} onChange={(v) => set('period', v)} options={[{ value: 'semana', label: 'Semanal' }, { value: 'mes', label: 'Mensual' }]} />
+        </Field>
+
+        <Field label="Duración" hint={finVista ? `Hasta el ${fechaCortaMeta(finVista)}` : 'Se repite hasta que la borres'}>
+          <ChoiceChips
+            value={form.durationPeriods ? String(form.durationPeriods) : 'siempre'}
+            onChange={(v) => set('durationPeriods', v === 'siempre' ? null : Number(v))}
+            options={[{ value: 'siempre', label: 'Siempre' }, ...duraciones.map((n) => ({ value: String(n), label: `${n} ${plural(n)}` }))]}
+          />
         </Field>
 
         <div className="grid grid-cols-2 gap-3">

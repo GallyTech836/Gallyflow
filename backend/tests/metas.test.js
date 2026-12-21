@@ -69,11 +69,27 @@ describe('modelo', () => {
     assert.equal(M.periodFor('mes', '2026-02-10').end, '2026-02-28');
   });
 
+  test('duración: fin de la meta y vigencia', () => {
+    assert.equal(M.untilFor('mes', 1, '2026-12-21'), '2026-12-31');
+    assert.equal(M.untilFor('mes', 2, '2026-12-21'), '2027-01-31');
+    assert.equal(M.untilFor('mes', 3, '2026-12-21'), '2027-02-28');
+    assert.equal(M.untilFor('semana', 1, '2026-12-21'), '2026-12-27');
+    assert.equal(M.untilFor('semana', 2, '2026-12-21'), '2027-01-03');
+    const m = M.normalizeMeta({ target: 10, durationPeriods: 2, untilDate: '2027-01-31' });
+    assert.equal(m.durationPeriods, 2);
+    assert.equal(M.metaVigente(m, '2027-01-31'), true);
+    assert.equal(M.metaVigente(m, '2027-02-01'), false);
+    assert.equal(M.metaVigente(M.normalizeMeta({ target: 10 }), '2099-01-01'), true);
+    assert.equal(M.fechaCortaMeta('2027-01-31'), '31 ene');
+    const conBono = M.normalizeMeta({ type: 'clientes', target: 10, bonus: 5, durationPeriods: 2, untilDate: '2027-01-31' });
+    assert.equal(M.describeMeta(conBono, M.periodFor('mes', '2026-12-21')).nueva.cuerpo, 'Atiende 10 clientes cada mes hasta el 31 ene y gana un bono de Bs 5.');
+  });
+
   test('normaliza la configuración', () => {
     assert.equal(M.normalizeMeta(null), null);
     assert.equal(M.normalizeMeta({ enabled: false, target: 10 }), null);
     assert.equal(M.normalizeMeta({ target: 0 }), null);
-    assert.deepEqual(M.normalizeMeta({ target: '200', bonus: '100' }), { enabled: true, type: 'servicios', period: 'mes', target: 200, bonus: 100, serviceIds: [] });
+    assert.deepEqual(M.normalizeMeta({ target: '200', bonus: '100' }), { enabled: true, type: 'servicios', period: 'mes', target: 200, bonus: 100, serviceIds: [], durationPeriods: null, untilDate: null });
   });
 
   test('cuenta cada servicio de citas finalizadas del profesional; monto y filtro de servicios', () => {
@@ -152,6 +168,15 @@ describe('profesional', () => {
     assert.equal(r.status, 200);
     assert.equal(r.body.meta, null);
     assert.equal(r.body.pendingBonusesTotal, 0);
+  });
+
+  test('meta con duración vencida: no cuenta', async () => {
+    meta('p2', { enabled: true, type: 'clientes', period: 'mes', target: 1, bonus: 5, durationPeriods: 1, untilDate: '2020-01-31' });
+    const r = await call('GET', '/staff/meta', { actor: BARBER('p2') });
+    assert.equal(r.body.meta, null);
+    const e = await call('GET', '/metas/equipo', { query: { fresh: '1' } });
+    assert.equal(e.body.items.some((i) => i.professionalId === 'p2'), false);
+    meta('p2', { enabled: false });
   });
 
   test('avance, bono al llegar (un solo aviso) y bono quitado si se anula una cita', async () => {

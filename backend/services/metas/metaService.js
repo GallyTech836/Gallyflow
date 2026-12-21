@@ -16,7 +16,7 @@ import { db } from '../../config/firebase.js';
 import { logger } from '../../utils/logger.js';
 import { sendNotification } from '../notificationService.js';
 import { leerCache, guardarCache, olvidarMetas } from './metaCache.js';
-import { normalizeMeta, periodFor, computeProgress, todayIn, formatMetaValue, describeMeta } from './metaModel.js';
+import { normalizeMeta, periodFor, computeProgress, todayIn, formatMetaValue, describeMeta, metaVigente } from './metaModel.js';
 
 const TZ = process.env.APP_TIMEZONE || 'America/La_Paz';
 
@@ -127,8 +127,10 @@ const totalDe = (bonos) => Math.round(bonos.reduce((t, b) => t + b.amount, 0) * 
  *    meta null = sin meta activa (igual puede tener bonos sin cobrar).
  */
 export async function getStaffMeta(negocioId, pro, { now = new Date() } = {}) {
-  const meta = normalizeMeta(pro?.meta);
   const hoy = todayIn(TZ, now);
+  // Una meta con duración que ya terminó no cuenta (los bonos sin cobrar sí).
+  const guardada = normalizeMeta(pro?.meta);
+  const meta = metaVigente(guardada, hoy) ? guardada : null;
   const period = meta ? periodFor(meta.period, hoy) : null;
   const cacheKey = `${negocioId}|pro|${pro.id}|${period?.key || '-'}|${JSON.stringify(meta)}`;
   const enCache = leerCache(cacheKey);
@@ -178,6 +180,7 @@ export async function getTeamMetas(negocioId, { fresh = false, now = new Date() 
     .filter((p) => p.active !== false)
     .map((p) => ({ pro: p, meta: normalizeMeta(p.meta) }))
     .filter((x) => x.meta)
+    .filter((x) => metaVigente(x.meta, hoy))
     .map((x) => ({ ...x, period: periodFor(x.meta.period, hoy) }));
 
   let citas = [];
@@ -242,7 +245,7 @@ export async function avisarMetas(negocioId, changes = []) {
   for (const { professionalId, kind } of lista) {
     const snap = await negRef(negocioId).collection('profesionales').doc(professionalId).get();
     const meta = snap.exists ? normalizeMeta(snap.data().meta) : null;
-    if (!meta || snap.data().active === false) continue;
+    if (!meta || !metaVigente(meta, hoy) || snap.data().active === false) continue;
     const period = periodFor(meta.period, hoy);
     const servicios = (await Promise.all(meta.serviceIds.slice(0, 5).map(nombreServicio))).filter(Boolean);
     const texto = describeMeta(meta, period, servicios)[kind];
