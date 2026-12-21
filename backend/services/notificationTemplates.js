@@ -31,6 +31,16 @@ export function buildMessage(tipo, data = {}, terms = GENERIC_TERMS) {
         titulo: '🎯 Meta cumplida',
         cuerpo: `${data.professionalName || 'Un profesional'} cumplió la meta de ${data.periodLabel || 'este periodo'}${monto ? `: bono${monto}` : ''}.`,
       };
+    // Al profesional: ganó el bono (el admin recibe META_CUMPLIDA).
+    case 'META_CUMPLIDA_PRO':
+      return {
+        titulo: `🎉 ¡Cumpliste tu meta de ${data.periodLabel || 'este periodo'}!`,
+        cuerpo: Number(data.amount) > 0 ? `Tienes Bs ${Number(data.amount)} de bono por cobrar.` : 'Llegaste a tu meta.',
+      };
+    // Al profesional: le pusieron o le cambiaron la meta (texto armado con describeMeta).
+    case 'META_NUEVA':
+    case 'META_CAMBIO':
+      return { titulo: data.titulo || '🎯 Meta', cuerpo: data.cuerpo || '' };
     case 'ANTICIPO_REPORTADO':
       if (data.comprobante === true) {
         return { titulo: '🧾 Llegó el comprobante del anticipo', cuerpo: `${cliente} envió el comprobante del anticipo${monto} de la reserva${dia}${hora}. Revísalo y confírmalo en la app.` };

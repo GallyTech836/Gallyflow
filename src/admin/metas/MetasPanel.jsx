@@ -15,7 +15,7 @@ import { doc, writeBatch } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { Button, Modal, Field, Input, Select, ChoiceChips, Badge } from '../../shared/ui';
 import CommissionPayModal from '../cash/CommissionPayModal';
-import { getTeamMetas, payBono } from '../../shared/metas/metasApi';
+import { getTeamMetas, payBono, avisarMetas } from '../../shared/metas/metasApi';
 import { normalizeMeta, formatMetaValue } from '../../shared/metas/metaModel';
 
 const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
@@ -123,9 +123,17 @@ export default function MetasPanel({ negocioId, team, professionals = [], servic
           services={services}
           onClose={() => setConfigOpen(false)}
           onSave={async (ids, meta) => {
+            // Aviso a cada profesional: meta nueva, o cambiada (solo si cambió algo).
+            const nueva = normalizeMeta(meta);
+            const changes = nueva ? ids.map((id) => {
+              const antes = normalizeMeta(activos.find((p) => p.id === id)?.meta);
+              if (!antes) return { professionalId: id, kind: 'nueva' };
+              return JSON.stringify(antes) === JSON.stringify(nueva) ? null : { professionalId: id, kind: 'cambio' };
+            }).filter(Boolean) : [];
             const batch = writeBatch(db);
             ids.forEach((id) => batch.update(doc(db, 'negocios', negocioId, 'profesionales', id), { meta }));
             await batch.commit();
+            if (changes.length) avisarMetas(changes);
             onToast?.(meta.enabled ? 'Meta guardada' : 'Meta quitada');
             setConfigOpen(false);
             reload(true);

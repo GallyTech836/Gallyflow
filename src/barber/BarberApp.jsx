@@ -305,7 +305,17 @@ console.log('[BARBER] negocioId:', negocioId, '| barberUser:', barberUser);
   const { servicios: services } = useServicios(negocioId);
 
   const logout = logoutBarber;
-  const [activeTab, setActiveTab] = useState("agenda"); 
+  // ?tab=comisiones: viene de tocar un aviso de metas y bonos.
+  const [activeTab, setActiveTab] = useState(() => {
+    try {
+      const url = new URL(window.location.href);
+      const tab = url.searchParams.get('tab');
+      if (tab !== 'comisiones') return "agenda";
+      url.searchParams.delete('tab');
+      window.history.replaceState(null, '', url.pathname + url.search + url.hash);
+      return tab;
+    } catch { return "agenda"; }
+  });
   const [activeBarber, setActiveBarber] = useState(null);
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   // Registro de servicios (Nexus Control): modal y recarga de la lista.

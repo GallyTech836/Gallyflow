@@ -16,7 +16,7 @@ import { db } from '../../config/firebase.js';
 import { logger } from '../../utils/logger.js';
 import { sendNotification } from '../notificationService.js';
 import { leerCache, guardarCache, olvidarMetas } from './metaCache.js';
-import { normalizeMeta, periodFor, computeProgress, todayIn, formatMetaValue } from './metaModel.js';
+import { normalizeMeta, periodFor, computeProgress, todayIn, formatMetaValue, describeMeta } from './metaModel.js';
 
 const TZ = process.env.APP_TIMEZONE || 'America/La_Paz';
 
@@ -99,12 +99,12 @@ async function sincronizarBono(negocioId, pro, meta, period, progress, existente
       if (otro.exists) return bonoView(ref.id, otro.data());
       throw err;
     }
-    sendNotification({
-      tipo: 'META_CUMPLIDA',
-      negocioId,
-      data: { professionalName: pro.name || '', periodLabel: period.label, amount: meta.bonus },
-      targetProfessionalId: pro.id,
-    }).catch((err) => logger.warn('[metas] aviso de meta cumplida falló:', err.message));
+    const datos = { professionalName: pro.name || '', periodLabel: period.label, amount: meta.bonus };
+    // Al profesional, su texto; a los admins, el de siempre.
+    sendNotification({ tipo: 'META_CUMPLIDA_PRO', negocioId, data: datos, targetProfessionalId: pro.id, onlyTargetProfessional: true, openTab: 'comisiones' })
+      .catch((err) => logger.warn('[metas] aviso de meta cumplida (profesional) falló:', err.message));
+    sendNotification({ tipo: 'META_CUMPLIDA', negocioId, data: datos, targetProfessionalIds: [] })
+      .catch((err) => logger.warn('[metas] aviso de meta cumplida (admin) falló:', err.message));
     return bonoView(ref.id, nuevo);
   }
 
@@ -215,4 +215,45 @@ export async function getTeamMetas(negocioId, { fresh = false, now = new Date() 
   const data = { items, pendingBonuses: porPagar, pendingBonusesTotal: totalDe(porPagar) };
   guardarCache(cacheKey, data);
   return data;
+}
+
+// ───────────── Avisos al poner o cambiar una meta ─────────────
+
+/**
+ * El Admin guardó metas: avisa a cada profesional (solo a él).
+ * changes: [{ professionalId, kind: 'nueva' | 'cambio' }]
+ * Lee la meta guardada (no la que manda el navegador) para armar el texto.
+ */
+export async function avisarMetas(negocioId, changes = []) {
+  const lista = (Array.isArray(changes) ? changes : [])
+    .filter((c) => c && typeof c.professionalId === 'string' && c.professionalId && ['nueva', 'cambio'].includes(c.kind))
+    .slice(0, 100);
+  if (!lista.length) return { sent: 0 };
+  const hoy = todayIn(TZ);
+  const nombres = new Map();
+  async function nombreServicio(id) {
+    if (!nombres.has(id)) {
+      const s = await negRef(negocioId).collection('servicios').doc(id).get().catch(() => null);
+      nombres.set(id, s?.exists ? s.data().name || '' : '');
+    }
+    return nombres.get(id);
+  }
+  let sent = 0;
+  for (const { professionalId, kind } of lista) {
+    const snap = await negRef(negocioId).collection('profesionales').doc(professionalId).get();
+    const meta = snap.exists ? normalizeMeta(snap.data().meta) : null;
+    if (!meta || snap.data().active === false) continue;
+    const period = periodFor(meta.period, hoy);
+    const servicios = (await Promise.all(meta.serviceIds.slice(0, 5).map(nombreServicio))).filter(Boolean);
+    const texto = describeMeta(meta, period, servicios)[kind];
+    await sendNotification({
+      tipo: kind === 'nueva' ? 'META_NUEVA' : 'META_CAMBIO',
+      negocioId,
+      data: texto,
+      targetProfessionalId: professionalId,
+      onlyTargetProfessional: true,
+      openTab: 'comisiones',
+    }).then(() => { sent += 1; }).catch((err) => logger.warn('[metas] aviso de meta falló:', err.message));
+  }
+  return { sent };
 }

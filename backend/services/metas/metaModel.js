@@ -125,6 +125,31 @@ export function computeProgress(citas, meta, proId, period) {
   return { clients, count, amount, value, target: meta.target, pct, met, remaining };
 }
 
+/**
+ * Texto de la meta para el aviso al profesional.
+ * -> { nueva: { titulo, cuerpo }, cambio: { titulo, cuerpo } }
+ *   "Atiende 250 clientes este mes y gana un bono de Bs 100."
+ * serviceNames: nombres de los servicios que cuentan (si es «Solo algunos»).
+ */
+export function describeMeta(meta, period, serviceNames = []) {
+  const bs = (n) => `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;
+  const solo = serviceNames.length ? serviceNames.join(' o ') : '';
+  const cuanto = meta.type === 'monto' ? bs(meta.target) : formatMetaValue(meta, meta.target);
+  const de = solo ? (meta.type === 'clientes' ? ` con ${solo}` : meta.type === 'servicios' ? ` de ${solo}` : ` en ${solo}`) : '';
+  const verbo = { clientes: ['Atiende', 'atender'], servicios: ['Realiza', 'realizar'], monto: ['Factura', 'facturar'] }[meta.type];
+  const cuando = meta.period === 'semana' ? 'esta semana' : 'este mes';
+  const objetivo = `${cuanto}${de}`;
+  const titulo = meta.period === 'semana' ? `🎯 Nueva meta para la ${period.label}` : `🎯 Nueva meta de ${period.label}`;
+  const nueva = meta.bonus > 0
+    ? { titulo, cuerpo: `${verbo[0]} ${objetivo} ${cuando} y gana un bono de ${bs(meta.bonus)}.` }
+    : { titulo, cuerpo: `Tu meta de ${period.label}: ${verbo[1]} ${objetivo}.` };
+  const cambio = {
+    titulo: '🎯 Tu meta cambió',
+    cuerpo: `Ahora: ${verbo[0].toLowerCase()} ${objetivo} ${cuando}${meta.bonus > 0 ? ` · bono ${bs(meta.bonus)}` : ''}.`,
+  };
+  return { nueva, cambio };
+}
+
 /** "58 servicios" / "39 clientes" / "Bs 1.200" */
 export function formatMetaValue(meta, n) {
   if (meta?.type === 'monto') return `Bs ${Number(n || 0).toLocaleString('es-BO', { maximumFractionDigits: 2 })}`;

@@ -105,6 +105,47 @@ describe('modelo', () => {
   });
 });
 
+describe('avisos de meta', () => {
+  test('textos: nueva (con y sin bono, solo algunos servicios, semanal) y cambio', () => {
+    const mes = M.periodFor('mes', '2026-12-21');
+    const sem = M.periodFor('semana', '2026-12-21');
+    const t = (raw, p = mes, nombres = []) => M.describeMeta(M.normalizeMeta(raw), p, nombres);
+    assert.deepEqual(t({ type: 'clientes', target: 250, bonus: 100 }).nueva,
+      { titulo: '🎯 Nueva meta de diciembre', cuerpo: 'Atiende 250 clientes este mes y gana un bono de Bs 100.' });
+    assert.equal(t({ type: 'servicios', target: 250, bonus: 100 }).nueva.cuerpo, 'Realiza 250 servicios este mes y gana un bono de Bs 100.');
+    assert.equal(t({ type: 'servicios', target: 100, bonus: 100, serviceIds: ['corte'] }, mes, ['Corte']).nueva.cuerpo,
+      'Realiza 100 servicios de Corte este mes y gana un bono de Bs 100.');
+    assert.equal(t({ type: 'monto', target: 5000, bonus: 100 }).nueva.cuerpo, 'Factura Bs 5.000 este mes y gana un bono de Bs 100.');
+    assert.equal(t({ type: 'clientes', target: 40, bonus: 50, period: 'semana' }, sem).nueva.cuerpo, 'Atiende 40 clientes esta semana y gana un bono de Bs 50.');
+    assert.equal(t({ type: 'clientes', target: 40, bonus: 50, period: 'semana' }, sem).nueva.titulo, '🎯 Nueva meta para la semana del 21 dic');
+    assert.equal(t({ type: 'clientes', target: 250 }).nueva.cuerpo, 'Tu meta de diciembre: atender 250 clientes.');
+    assert.deepEqual(t({ type: 'clientes', target: 200, bonus: 120 }).cambio,
+      { titulo: '🎯 Tu meta cambió', cuerpo: 'Ahora: atiende 200 clientes este mes · bono Bs 120.' });
+  });
+
+  test('plantillas de push', async () => {
+    const { buildMessage } = await import('../services/notificationTemplates.js');
+    assert.deepEqual(buildMessage('META_CUMPLIDA_PRO', { periodLabel: 'diciembre', amount: 100 }),
+      { titulo: '🎉 ¡Cumpliste tu meta de diciembre!', cuerpo: 'Tienes Bs 100 de bono por cobrar.' });
+    assert.equal(buildMessage('META_CUMPLIDA', { professionalName: 'Matías', periodLabel: 'diciembre', amount: 100 }).cuerpo,
+      'Matías cumplió la meta de diciembre: bono de Bs 100.');
+    assert.equal(buildMessage('META_NUEVA', { titulo: 'T', cuerpo: 'C' }).cuerpo, 'C');
+  });
+
+  test('POST /metas/avisos: solo al profesional, con la meta guardada; sin meta no avisa', async () => {
+    meta('p2', { enabled: true, type: 'servicios', period: 'mes', target: 10, bonus: 20, serviceIds: ['corte'] });
+    const r = await call('POST', '/metas/avisos', { body: { changes: [{ professionalId: 'p2', kind: 'nueva' }, { professionalId: 'nadie', kind: 'nueva' }, { professionalId: 'p2', kind: 'otro' }] } });
+    assert.equal(r.status, 200);
+    assert.equal(r.body.sent, 1);
+    assert.equal(avisos.length, 1);
+    assert.equal(avisos[0].tipo, 'META_NUEVA');
+    assert.equal(avisos[0].targetProfessionalId, 'p2');
+    assert.equal(avisos[0].onlyTargetProfessional, true);
+    assert.match(avisos[0].data.cuerpo, /Realiza 10 servicios de Corte este mes y gana un bono de Bs 20\./);
+    meta('p2', { enabled: false });
+  });
+});
+
 describe('profesional', () => {
   test('sin meta: no hay avance', async () => {
     const r = await call('GET', '/staff/meta', { actor: BARBER('p2') });
@@ -127,13 +168,17 @@ describe('profesional', () => {
     assert.equal(r.body.progress.met, true);
     assert.equal(r.body.bonus.amount, 40);
     assert.equal(r.body.pendingBonusesTotal, 40);
-    assert.equal(avisos.length, 1);
-    assert.equal(avisos[0].tipo, 'META_CUMPLIDA');
-    assert.equal(avisos[0].targetProfessionalId, 'p1');
+    // Dos avisos: al profesional (su texto) y a los admins.
+    assert.equal(avisos.length, 2);
+    const alPro = avisos.find((a) => a.tipo === 'META_CUMPLIDA_PRO');
+    assert.equal(alPro.targetProfessionalId, 'p1');
+    assert.equal(alPro.onlyTargetProfessional, true);
+    assert.equal(alPro.openTab, 'comisiones');
+    assert.deepEqual(avisos.find((a) => a.tipo === 'META_CUMPLIDA').targetProfessionalIds, []);
 
     olvidarMetas('negM');
     await call('GET', '/staff/meta', { actor: BARBER('p1') });
-    assert.equal(avisos.length, 1); // no se repite
+    assert.equal(avisos.length, 2); // no se repite
 
     db._set(`${N}/citas/${tercera}`, { ...db._get(`${N}/citas/${tercera}`), status: 'cancelled' });
     olvidarMetas('negM');

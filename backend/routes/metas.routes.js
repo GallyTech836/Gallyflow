@@ -3,6 +3,7 @@
 //   GET  /api/staff/meta              el profesional: su meta, avance y bonos por cobrar
 //   GET  /api/metas/equipo?fresh=1    el admin: avance de todo el equipo y bonos por pagar
 //   POST /api/metas/bonos/:id/pay     el admin paga un bono ({ method, branchId? })
+//   POST /api/metas/avisos            avisa a los profesionales su meta nueva o cambiada
 //
 // La configuración de la meta vive en profesionales/{id}.meta (la guarda el
 // Admin). El negocio y el profesional salen siempre del token.
@@ -13,7 +14,7 @@ import { requireSession } from '../middlewares/session.middleware.js';
 import { requireNegocioAdmin } from '../middlewares/negocioAdmin.middleware.js';
 import { requireStaffMember } from '../middlewares/staffMember.middleware.js';
 import { requireCapability } from '../services/capabilities/capabilityService.js';
-import { getStaffMeta, getTeamMetas, olvidarMetas, MetaError } from '../services/metas/metaService.js';
+import { getStaffMeta, getTeamMetas, olvidarMetas, avisarMetas, MetaError } from '../services/metas/metaService.js';
 import { registerBonusPayment, CashError } from '../services/cash/cashService.js';
 import { logger } from '../utils/logger.js';
 
@@ -44,6 +45,10 @@ router.get('/staff/meta', identifyRequester, requireSession, requireStaffMember,
 
 router.get('/metas/equipo', ...admin, requireCapability('metasBonos'),
   handle((req) => getTeamMetas(req.negocioId, { fresh: req.query?.fresh === '1' })));
+
+// Después de guardar metas: aviso a cada profesional ({ changes: [{ professionalId, kind }] }).
+router.post('/metas/avisos', ...admin, requireCapability('metasBonos'),
+  handle((req) => avisarMetas(req.negocioId, req.body?.changes)));
 
 router.post('/metas/bonos/:id/pay', ...admin, requireCapability('comisiones'), handle(async (req) => {
   const r = await registerBonusPayment(req.negocioId, {

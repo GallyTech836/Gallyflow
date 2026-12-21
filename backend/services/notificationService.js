@@ -167,7 +167,13 @@ export function citaPushData(tipo, data = {}) {
   return out;
 }
 
-export async function sendNotification({ tipo, negocioId, data, actorUid, targetProfessionalId, targetProfessionalIds, onlyTargetProfessional }) {
+// openTab: pestaña que abre la app del profesional al tocar el aviso (ej. 'comisiones').
+function conTab(url, rol, openTab) {
+  if (!openTab || rol !== 'barber' || !url) return url;
+  return `${url}${url.includes('?') ? '&' : '?'}tab=${encodeURIComponent(openTab)}`;
+}
+
+export async function sendNotification({ tipo, negocioId, data, actorUid, targetProfessionalId, targetProfessionalIds, onlyTargetProfessional, openTab }) {
   const recipients = await getRecipients(negocioId, ['admin', 'barber'], {
     excludeUid: actorUid,
     targetProfessionalId,
@@ -190,7 +196,7 @@ export async function sendNotification({ tipo, negocioId, data, actorUid, target
   const results = await Promise.all(
     recipients.map(async (r) => {
       const perDevice = await Promise.allSettled(
-        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, deviceUrl(r.rol, id), pushExtra))
+        r.deviceIds.map((id) => PROVIDERS.push.send(id, mensaje, conTab(deviceUrl(r.rol, id), r.rol, openTab), pushExtra))
       );
       const ok = perDevice.filter((d) => d.status === 'fulfilled').length;
       const errors = perDevice

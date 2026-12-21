@@ -28,5 +28,7 @@ async function request(method, path, { body, query } = {}) {
 
 export const getMyMeta = () => request('GET', '/staff/meta');
 export const getTeamMetas = (fresh = false) => request('GET', '/metas/equipo', fresh ? { query: { fresh: '1' } } : {});
+/** changes: [{ professionalId, kind: 'nueva' | 'cambio' }] */
+export const avisarMetas = (changes) => request('POST', '/metas/avisos', { body: { changes } });
 export const payBono = ({ bonoId, method, branchId = null }) =>
   request('POST', `/metas/bonos/${encodeURIComponent(bonoId)}/pay`, { body: { method, branchId } });
